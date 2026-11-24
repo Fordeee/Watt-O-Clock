@@ -6,6 +6,12 @@
 <meta name="theme-color" content="#F2F4EF">
 <meta name="apple-mobile-web-app-title" content="Watt O'Clock">
 <title>Watt O'Clock</title>
+<script>
+  try {
+    var t = (JSON.parse(localStorage.getItem('wattoclock-prefs') || '{}') || {}).theme;
+    if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  } catch (e) {}
+</script>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Archivo:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet">
@@ -22,14 +28,47 @@
     --low:#2C8C5B;            /* cleanest third of the day */
     --low-tint:rgba(44,140,91,.12);
     --mid:#D19A1E;
+    --mid-text:#9A6F10;
     --high:#C2492F;           /* dirtiest third of the day */
     --high-tint:rgba(194,73,47,.08);
+    --on-signal:#1B2A23;      /* text on the yellow, same in both themes */
+    --sel-bg:#1B2A23; --sel-fg:#F2F4EF; --sel-accent:#F2C230;
+    --band-rgb:44,140,91;
+    --paper-grid:rgba(27,42,35,.04);
+    --chart-rule:rgba(27,42,35,.12);
+    --chart-divider:rgba(27,42,35,.35);
+    --placeholder:#97A39B;
+    --notice-bg:rgba(242,194,48,.18); --notice-edge:rgba(27,42,35,.3);
     --radius:12px;
     --nav-h:62px;
     --mono:'IBM Plex Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
     --body:'Archivo',system-ui,-apple-system,'Segoe UI',sans-serif;
     --display:'Bricolage Grotesque','Archivo Black',system-ui,sans-serif;
     color-scheme:light;
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --paper:#111916; --card:#1A2520; --ink:#E4ECE6; --ink-muted:#9AABA1;
+      --hairline:rgba(228,236,230,.16); --hairline-soft:rgba(228,236,230,.08);
+      --low:#4DB57F; --low-tint:rgba(77,181,127,.16); --mid:#DDAA35; --mid-text:#E3B44A;
+      --high:#E2694C; --high-tint:rgba(226,105,76,.13);
+      --sel-bg:#F2C230; --sel-fg:#1B2A23; --sel-accent:#1B2A23;
+      --band-rgb:77,181,127; --paper-grid:rgba(228,236,230,.03);
+      --chart-rule:rgba(228,236,230,.13); --chart-divider:rgba(228,236,230,.35);
+      --placeholder:#6E7F76; --notice-bg:rgba(242,194,48,.12); --notice-edge:rgba(242,194,48,.35);
+      color-scheme:dark;
+    }
+  }
+  :root[data-theme="dark"]{
+    --paper:#111916; --card:#1A2520; --ink:#E4ECE6; --ink-muted:#9AABA1;
+    --hairline:rgba(228,236,230,.16); --hairline-soft:rgba(228,236,230,.08);
+    --low:#4DB57F; --low-tint:rgba(77,181,127,.16); --mid:#DDAA35; --mid-text:#E3B44A;
+    --high:#E2694C; --high-tint:rgba(226,105,76,.13);
+    --sel-bg:#F2C230; --sel-fg:#1B2A23; --sel-accent:#1B2A23;
+    --band-rgb:77,181,127; --paper-grid:rgba(228,236,230,.03);
+    --chart-rule:rgba(228,236,230,.13); --chart-divider:rgba(228,236,230,.35);
+    --placeholder:#6E7F76; --notice-bg:rgba(242,194,48,.12); --notice-edge:rgba(242,194,48,.35);
+    color-scheme:dark;
   }
   *{box-sizing:border-box;margin:0;padding:0}
   html{-webkit-text-size-adjust:100%}
@@ -38,8 +77,8 @@
   body::before{
     content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
     background-image:
-      repeating-linear-gradient(to right, rgba(27,42,35,.04) 0 1px, transparent 1px 28px),
-      repeating-linear-gradient(to bottom, rgba(27,42,35,.04) 0 1px, transparent 1px 28px);
+      repeating-linear-gradient(to right, var(--paper-grid) 0 1px, transparent 1px 28px),
+      repeating-linear-gradient(to bottom, var(--paper-grid) 0 1px, transparent 1px 28px);
   }
   .wrap{
     position:relative;z-index:1;max-width:720px;margin:0 auto;
@@ -64,7 +103,7 @@
     border-radius:999px;padding:5px 12px;cursor:pointer;max-width:48vw;
     white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   }
-  .iconbtn{
+  .iconbtn{color:var(--ink);
     width:36px;height:36px;flex:0 0 auto;border-radius:50%;border:1.5px solid var(--ink);
     background:var(--card);cursor:pointer;display:grid;place-items:center;
   }
@@ -81,8 +120,8 @@
   .small{font-size:.85rem}
   .warn{color:var(--high)}
   .go{
-    font-family:var(--body);font-weight:600;font-size:1rem;background:var(--signal);color:var(--ink);
-    border:1.5px solid var(--ink);border-radius:10px;padding:11px 20px;cursor:pointer;box-shadow:0 2px 0 var(--ink);
+    font-family:var(--body);font-weight:600;font-size:1rem;background:var(--signal);color:var(--on-signal);
+    border:1.5px solid var(--on-signal);border-radius:10px;padding:11px 20px;cursor:pointer;box-shadow:0 2px 0 var(--on-signal);
   }
   .go:active{transform:translateY(2px);box-shadow:none}
   .go[disabled]{opacity:.55;cursor:wait}
@@ -92,11 +131,11 @@
     border:1.5px solid var(--ink);border-radius:10px;padding:10px 12px;max-width:100%;
   }
   input[type=text]{text-transform:uppercase}
-  input::placeholder{color:#97a39b;text-transform:none}
+  input::placeholder{color:var(--placeholder);text-transform:none}
   .status{font-size:.92rem;min-height:1.2em}
   .status.error{color:var(--high);font-weight:500}
   .status.loading{color:var(--ink-muted)}
-  .netcard{background:rgba(242,194,48,.18);border:1px solid rgba(27,42,35,.3);border-left:5px solid var(--signal);border-radius:var(--radius);padding:12px 14px;font-size:.92rem}
+  .netcard{background:var(--notice-bg);border:1px solid var(--notice-edge);border-left:5px solid var(--signal);border-radius:var(--radius);padding:12px 14px;font-size:.92rem}
 
   /* ---------- welcome ---------- */
   .welcome h1{font-family:var(--display);font-weight:800;font-size:clamp(1.6rem,6vw,2.1rem);line-height:1.1;text-wrap:balance}
@@ -110,7 +149,7 @@
   .now .unit{font-family:var(--mono);font-size:.78rem;color:var(--ink-muted)}
   .badge{display:inline-flex;align-items:center;gap:6px;font-family:var(--mono);font-size:.74rem;padding:3px 9px;border-radius:999px;border:1px solid currentColor}
   .badge::before{content:"";width:8px;height:8px;border-radius:50%;background:currentColor}
-  .badge.low{color:var(--low)} .badge.mid{color:#9a6f10} .badge.high{color:var(--high)}
+  .badge.low{color:var(--low)} .badge.mid{color:var(--mid-text)} .badge.high{color:var(--high)}
   .now-msg{flex:1 1 100%;font-size:.95rem}
   .now-msg b{font-weight:600}
 
@@ -149,8 +188,8 @@
   }
   .chip .cn{font-weight:600;font-size:.88rem}
   .chip .ct{font-family:var(--mono);font-size:.74rem;color:var(--ink-muted)}
-  .chip[aria-selected="true"]{background:var(--ink);color:var(--paper)}
-  .chip[aria-selected="true"] .ct{color:var(--signal)}
+  .chip[aria-selected="true"]{background:var(--sel-bg);color:var(--sel-fg);border-color:var(--sel-bg)}
+  .chip[aria-selected="true"] .ct{color:var(--sel-accent)}
 
   .acard .ahead{display:flex;align-items:flex-start;gap:12px}
   .acard .ahead > div:first-child{flex:1 1 auto;min-width:0}
@@ -204,7 +243,7 @@
   /* ---------- settings ---------- */
   .seg{display:flex;flex-wrap:wrap;gap:6px}
   .seg button{font-family:var(--mono);font-size:.84rem;background:var(--paper);border:1.5px solid var(--ink);border-radius:999px;padding:6px 13px;cursor:pointer}
-  .seg button[aria-pressed="true"]{background:var(--ink);color:var(--signal)}
+  .seg button[aria-pressed="true"]{background:var(--sel-bg);color:var(--sel-accent);border-color:var(--sel-bg)}
   .field{display:flex;flex-direction:column;gap:6px}
   .field select{width:100%}
   .codebox{display:flex;gap:8px;flex-wrap:wrap}
@@ -245,7 +284,7 @@
     <div class="wordmark" aria-label="Watt O'Clock">WATT<svg viewBox="0 0 24 32" aria-hidden="true"><path d="M14 0 2 19h7l-3 13L22 12h-8l4-12z" fill="#F2C230" stroke="#1B2A23" stroke-width="1.8" stroke-linejoin="round"/></svg>O&rsquo;CLOCK</div>
     <button class="place" id="placeBtn" type="button" hidden></button>
     <button class="iconbtn" id="refresh" type="button" aria-label="Refresh forecast" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="#1B2A23" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>
     </button>
   </header>
 
@@ -361,6 +400,15 @@
         <p class="help">If you have your full tariff code (it looks like <code>E-1R-SILVER-24-10-01-C</code>), choose &ldquo;Enter my tariff code&rdquo;. The last letter sets your price region exactly.</p>
       </div>
       <p class="small" id="tariffNote"></p>
+    </div>
+
+    <div class="card stack-v">
+      <span class="k">Appearance</span>
+      <div class="seg" id="themeSeg" role="group" aria-label="Appearance">
+        <button type="button" data-theme-opt="system">Match my phone</button>
+        <button type="button" data-theme-opt="light">Light</button>
+        <button type="button" data-theme-opt="dark">Dark</button>
+      </div>
     </div>
 
     <div class="card stack-v">
@@ -667,7 +715,7 @@ const state = {
   postcode:null, region:null, periods:[], terc:null, sel:'dish', custom:{}, nowIdx:0,
   tariff:'none', lean:0.5, priceSets:{}, priceErr:{}, loadingPrices:false,
   codes:{ agile:'auto', tracker:'auto' }, codeRegion:{ agile:null, tracker:null },
-  savedPostcode:null, tab:'plan', animate:false, updated:null, cursor:null
+  savedPostcode:null, tab:'plan', animate:false, updated:null, cursor:null, theme:'system'
 };
 
 // Tracker versions still in use; each has its own pricing formula.
@@ -698,6 +746,7 @@ function loadPrefs(){
     if (typeof p.lean === 'number' && p.lean >= 0 && p.lean <= 1) state.lean = snapLean(p.lean);
     if (p.postcode && normalisePostcode(p.postcode)) state.savedPostcode = normalisePostcode(p.postcode);
     if (APPLIANCES.some(a => a.id === p.sel)) state.sel = p.sel;
+    if (p.theme === 'light' || p.theme === 'dark') state.theme = p.theme;
     ['agile', 'tracker'].forEach(k => {
       const c = p.codes && p.codes[k];
       if (c === 'auto' || (c && parseTariffCode(c))) state.codes[k] = c;
@@ -719,7 +768,7 @@ function loadPrefs(){
 function savePrefs(){
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({
-      tariff: state.tariff, lean: state.lean, postcode: state.savedPostcode, sel: state.sel,
+      tariff: state.tariff, lean: state.lean, postcode: state.savedPostcode, sel: state.sel, theme: state.theme,
       codes: state.codes, codeRegion: state.codeRegion, custom: state.custom
     }));
   } catch (e) {}
@@ -728,6 +777,7 @@ function savePrefs(){
 function forgetPrefs(){
   try { localStorage.removeItem(PREFS_KEY); } catch (e) {}
   state.savedPostcode = null; state.tariff = 'none'; state.lean = 0.5; state.custom = {}; state.sel = 'dish';
+  state.theme = 'system'; applyTheme();
   state.codes = { agile:'auto', tracker:'auto' }; state.codeRegion = { agile:null, tracker:null };
   state.priceSets = {}; state.priceErr = {};
   renderAll();
@@ -1076,12 +1126,11 @@ function drawChart(plan){
   const gMax = Math.max(50, Math.ceil(Math.max.apply(null, vals) / 50) * 50);
   const y = g => padT + plotH - (g / gMax) * plotH;
   const x0 = i => padL + i * pitch;
-  const muted = '#5F6D64', ink = '#1B2A23';
   let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="Carbon intensity for each half-hour over the next 24 hours">';
 
   [0, gMax / 2, gMax].forEach(g => {
-    s += '<line x1="' + padL + '" y1="' + y(g) + '" x2="' + (padL + plotW) + '" y2="' + y(g) + '" stroke="rgba(27,42,35,.12)"/>';
-    s += '<text x="' + (padL - 5) + '" y="' + (y(g) + 3.5) + '" text-anchor="end" font-size="9.5" fill="' + muted + '">' + g + (g === gMax ? 'g' : '') + '</text>';
+    s += '<line x1="' + padL + '" y1="' + y(g) + '" x2="' + (padL + plotW) + '" y2="' + y(g) + '" style="stroke:var(--chart-rule)"/>';
+    s += '<text x="' + (padL - 5) + '" y="' + (y(g) + 3.5) + '" text-anchor="end" font-size="9.5" style="fill:var(--ink-muted)">' + g + (g === gMax ? 'g' : '') + '</text>';
   });
 
   // start window, shaded by how hard the appliance draws in each slot
@@ -1089,9 +1138,9 @@ function drawChart(plan){
   const maxWn = Math.max.apply(null, wn);
   for (let j = 0; j < n; j++) {
     s += '<rect x="' + x0(pick.i + j) + '" y="' + padT + '" width="' + pitch + '" height="' + plotH +
-      '" fill="rgba(44,140,91,' + (0.07 + 0.2 * wn[j] / maxWn).toFixed(2) + ')"/>';
+      '" style="fill:rgba(var(--band-rgb),' + (0.07 + 0.2 * wn[j] / maxWn).toFixed(2) + ')"/>';
   }
-  s += '<rect x="' + x0(pick.i) + '" y="' + padT + '" width="' + (n * pitch) + '" height="' + plotH + '" fill="none" stroke="#2C8C5B" stroke-width="1.5" rx="3"/>';
+  s += '<rect x="' + x0(pick.i) + '" y="' + padT + '" width="' + (n * pitch) + '" height="' + plotH + '" fill="none" style="stroke:var(--low)" stroke-width="1.5" rx="3"/>';
 
   const off = (pitch - barW) / 2;
   for (let i = 0; i < N; i++) {
@@ -1108,9 +1157,9 @@ function drawChart(plan){
     const py = v => padT + plotH - ((v - pLo) / (pHi - pLo)) * plotH;
     const xr = padL + plotW;
     [pLo, pHi].forEach(v => {
-      s += '<text x="' + (xr + 4) + '" y="' + (py(v) + 3.5) + '" font-size="9.5" fill="' + ink + '">' + Math.round(v) + 'p</text>';
+      s += '<text x="' + (xr + 4) + '" y="' + (py(v) + 3.5) + '" font-size="9.5" style="fill:var(--ink)">' + Math.round(v) + 'p</text>';
     });
-    if (pLo < 0) s += '<line x1="' + padL + '" y1="' + py(0) + '" x2="' + xr + '" y2="' + py(0) + '" stroke="' + ink + '" stroke-dasharray="2 3"/>';
+    if (pLo < 0) s += '<line x1="' + padL + '" y1="' + py(0) + '" x2="' + xr + '" y2="' + py(0) + '" style="stroke:var(--ink)" stroke-dasharray="2 3"/>';
     let d = '', open = false;
     for (let i = 0; i < N; i++) {
       const v = prices[i];
@@ -1119,34 +1168,34 @@ function drawChart(plan){
       d += (open ? 'L' : 'M') + x0(i).toFixed(1) + ' ' + yy + ' L' + x0(i + 1).toFixed(1) + ' ' + yy + ' ';
       open = true;
     }
-    s += '<path d="' + d + '" fill="none" stroke="' + ink + '" stroke-width="2" stroke-linejoin="round"/>';
+    s += '<path d="' + d + '" fill="none" style="stroke:var(--ink)" stroke-width="2" stroke-linejoin="round"/>';
   }
 
   // time axis every 3 hours; day label at midnight
-  s += '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (padL + plotW) + '" y2="' + (padT + plotH) + '" stroke="' + ink + '" stroke-width="1.2"/>';
+  s += '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (padL + plotW) + '" y2="' + (padT + plotH) + '" style="stroke:var(--ink)" stroke-width="1.2"/>';
   for (let i = 0; i < N; i++) {
     const d = P[i].from;
     if (d.getHours() === 0 && d.getMinutes() === 0) {
-      s += '<line x1="' + x0(i) + '" y1="' + padT + '" x2="' + x0(i) + '" y2="' + (padT + plotH + 26) + '" stroke="rgba(27,42,35,.35)" stroke-dasharray="3 3"/>';
-      s += '<text x="' + (x0(i) + 3) + '" y="' + (padT + plotH + 28) + '" font-size="9.5" font-weight="600" fill="' + ink + '">' +
+      s += '<line x1="' + x0(i) + '" y1="' + padT + '" x2="' + x0(i) + '" y2="' + (padT + plotH + 26) + '" style="stroke:var(--chart-divider)" stroke-dasharray="3 3"/>';
+      s += '<text x="' + (x0(i) + 3) + '" y="' + (padT + plotH + 28) + '" font-size="9.5" font-weight="600" style="fill:var(--ink)">' +
         d.toLocaleDateString('en-GB', { weekday:'short' }) + '</text>';
     }
     if (d.getMinutes() === 0 && d.getHours() % 6 === 0) {
-      s += '<text x="' + x0(i) + '" y="' + (padT + plotH + 14) + '" text-anchor="middle" font-size="9.5" fill="' + muted + '">' + fmtTime(d) + '</text>';
+      s += '<text x="' + x0(i) + '" y="' + (padT + plotH + 14) + '" text-anchor="middle" font-size="9.5" style="fill:var(--ink-muted)">' + fmtTime(d) + '</text>';
     }
   }
 
   // now needle and start label
   const t0 = P[0].from.getTime(), t1 = P[N - 1].to.getTime();
   const nx = padL + Math.min(1, Math.max(0, (Date.now() - t0) / (t1 - t0))) * plotW;
-  s += '<line x1="' + nx + '" y1="' + (padT - 6) + '" x2="' + nx + '" y2="' + (padT + plotH) + '" stroke="' + ink + '"/>';
-  s += '<rect x="' + Math.max(0, nx - 16) + '" y="4" width="32" height="15" rx="7.5" fill="#F2C230" stroke="' + ink + '" stroke-width="1.1"/>';
-  s += '<text x="' + Math.max(16, nx) + '" y="14.5" text-anchor="middle" font-size="8.5" font-weight="600" fill="' + ink + '">NOW</text>';
+  s += '<line x1="' + nx + '" y1="' + (padT - 6) + '" x2="' + nx + '" y2="' + (padT + plotH) + '" style="stroke:var(--ink)"/>';
+  s += '<rect x="' + Math.max(0, nx - 16) + '" y="4" width="32" height="15" rx="7.5" fill="#F2C230" style="stroke:var(--on-signal)" stroke-width="1.1"/>';
+  s += '<text x="' + Math.max(16, nx) + '" y="14.5" text-anchor="middle" font-size="8.5" font-weight="600" style="fill:var(--on-signal)">NOW</text>';
   const sx = x0(pick.i) + n * pitch / 2;
   if (Math.abs(sx - nx) > 40) {
-    s += '<text x="' + sx + '" y="16" text-anchor="middle" font-size="9" font-weight="600" fill="#2C8C5B">START</text>';
+    s += '<text x="' + sx + '" y="16" text-anchor="middle" font-size="9" font-weight="600" style="fill:var(--low)">START</text>';
   }
-  s += '<line id="cursor" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + plotH) + '" stroke="' + ink + '" stroke-width="1.2" visibility="hidden"/>';
+  s += '<line id="cursor" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + plotH) + '" style="stroke:var(--ink)" stroke-width="1.2" visibility="hidden"/>';
   s += '</svg>';
 
   const box = $('chart');
@@ -1264,7 +1313,7 @@ function renderGrid(plan){
     });
     const d = P[k].from;
     if (d.getMinutes() === 0 && d.getHours() % 6 === 0) {
-      s += '<text x="' + (padL + k * pitch) + '" y="' + (padT + h + 13) + '" text-anchor="middle" font-size="9.5" fill="#5F6D64">' + fmtTime(d) + '</text>';
+      s += '<text x="' + (padL + k * pitch) + '" y="' + (padT + h + 13) + '" text-anchor="middle" font-size="9.5" style="fill:var(--ink-muted)">' + fmtTime(d) + '</text>';
     }
   }
   s += '<rect x="' + (padL + plan.pick.i * pitch) + '" y="' + (padT - 2) + '" width="' + (plan.n * pitch) + '" height="' + (h + 4) +
@@ -1348,6 +1397,27 @@ function renderEnergy(){
   });
 }
 
+/* --- appearance --- */
+const darkQuery = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+function applyTheme(){
+  const root = document.documentElement;
+  if (state.theme === 'system') root.removeAttribute('data-theme'); else root.setAttribute('data-theme', state.theme);
+  document.querySelectorAll('#themeSeg button').forEach(b =>
+    b.setAttribute('aria-pressed', String(b.dataset.themeOpt === state.theme)));
+  // Colour of the phone's status bar area
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', getComputedStyle(root).getPropertyValue('--paper').trim() || '#F2F4EF');
+}
+document.querySelectorAll('#themeSeg button').forEach(b => b.addEventListener('click', () => {
+  state.theme = b.dataset.themeOpt;
+  applyTheme();
+  savePrefs();
+}));
+if (darkQuery) {
+  const onChange = () => { if (state.theme === 'system') applyTheme(); };
+  if (darkQuery.addEventListener) darkQuery.addEventListener('change', onChange); else if (darkQuery.addListener) darkQuery.addListener(onChange);
+}
+
 /* --- tabs --- */
 function showTab(t){
   state.tab = t;
@@ -1423,6 +1493,7 @@ document.addEventListener('visibilitychange', () => {
 
 bindChart();
 loadPrefs();
+applyTheme();
 renderAll();
 if (state.savedPostcode) { $('pc').value = state.savedPostcode; run(state.savedPostcode); }
 </script>
