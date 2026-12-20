@@ -288,9 +288,7 @@
     </button>
   </header>
 
-  <div class="netcard" id="netcard" hidden>
-    <b>The carbon forecast service isn&rsquo;t answering.</b> Check your internet connection and tap refresh.
-  </div>
+  <div class="netcard" id="netcard" role="status" hidden></div>
 
   <!-- ================= PLAN ================= -->
   <main id="tab-plan" class="stack-v">
@@ -715,7 +713,8 @@ const state = {
   postcode:null, region:null, periods:[], terc:null, sel:'dish', custom:{}, nowIdx:0,
   tariff:'none', lean:0.5, priceSets:{}, priceErr:{}, loadingPrices:false,
   codes:{ agile:'auto', tracker:'auto' }, codeRegion:{ agile:null, tracker:null },
-  savedPostcode:null, tab:'plan', animate:false, updated:null, cursor:null, theme:'system'
+  savedPostcode:null, tab:'plan', animate:false, updated:null, cursor:null, theme:'system',
+  regionId:null, source:'postcode', savedAt:null
 };
 
 // Tracker versions still in use; each has its own pricing formula.
@@ -747,6 +746,7 @@ function loadPrefs(){
     if (p.postcode && normalisePostcode(p.postcode)) state.savedPostcode = normalisePostcode(p.postcode);
     if (APPLIANCES.some(a => a.id === p.sel)) state.sel = p.sel;
     if (p.theme === 'light' || p.theme === 'dark') state.theme = p.theme;
+    if (Number.isInteger(p.regionId) && p.regionId >= 1 && p.regionId <= 17) state.regionId = p.regionId;
     ['agile', 'tracker'].forEach(k => {
       const c = p.codes && p.codes[k];
       if (c === 'auto' || (c && parseTariffCode(c))) state.codes[k] = c;
@@ -769,6 +769,7 @@ function savePrefs(){
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({
       tariff: state.tariff, lean: state.lean, postcode: state.savedPostcode, sel: state.sel, theme: state.theme,
+      regionId: state.regionId,
       codes: state.codes, codeRegion: state.codeRegion, custom: state.custom
     }));
   } catch (e) {}
@@ -892,23 +893,94 @@ function fmtRange(start, end){
 }
 
 /* --- forecast --- */
-async function fetchForecast(outward){
-  const from = new Date().toISOString().slice(0, 16) + 'Z';
-  let res;
+const FORECAST_KEY = 'wattoclock-forecast';
+const REGION_ID_BY_LETTER = Object.keys(REGION_LETTER).reduce((m, id) => { m[REGION_LETTER[id]] = +id; return m; }, {});
+
+function halfHourISO(d){ return new Date(Math.floor(d.getTime() / 1800e3) * 1800e3).toISOString().slice(0, 16) + 'Z'; }
+function regionalPayload(json){
+  const p = json && (Array.isArray(json.data) ? json.data[0] : json.data);
+  return p && Array.isArray(p.data) && p.data.length >= 4 ? p : null;
+}
+
+// NESO sometimes returns an empty answer ({}) for a postcode. Try, in order:
+// your postcode area, your region by number, then the national forecast.
+async function fetchForecast(outward, knownRegionId){
+  const from = halfHourISO(new Date());
+  let tries = 0, netFails = 0, apiMessage = null;
+  const get = async url => {
+    tries++;
+    try {
+      const res = await fetch(url, { headers: { 'Accept': 'application/json' } });
+      let json = null;
+      try { json = await res.json(); } catch (e) {}
+      if (!res.ok && json && json.error && json.error.message) apiMessage = json.error.message;
+      return res.ok ? json : null;
+    } catch (e) { netFails++; return null; }
+  };
+
+  let p = regionalPayload(await get(`${API}/regional/intensity/${from}/fw24h/postcode/${outward}`));
+  if (p) return { payload: p, source: 'postcode' };
+
+  const rid = knownRegionId || REGION_ID_BY_LETTER[state.codeRegion[state.tariff]] || null;
+  if (rid) {
+    p = regionalPayload(await get(`${API}/regional/intensity/${from}/fw24h/regionid/${rid}`));
+    if (p) return { payload: p, source: 'region' };
+  }
+
+  const nat = await get(`${API}/intensity/${from}/fw24h`);
+  const rows = nat && Array.isArray(nat.data)
+    ? nat.data.filter(x => x && x.intensity && typeof x.intensity.forecast === 'number') : [];
+  if (rows.length >= 4) {
+    return { source: 'national', payload: { regionid: rid, shortname: 'Great Britain', dnoregion: '',
+      data: rows.map(x => ({ from: x.from, to: x.to, intensity: x.intensity, generationmix: [] })) } };
+  }
+
+  const err = new Error(apiMessage && !rid ? apiMessage
+    : 'NESO isn\u2019t returning a forecast right now. Try again in a little while.');
+  err.network = netFails === tries;
+  throw err;
+}
+
+function saveForecast(){
   try {
-    res = await fetch(`${API}/regional/intensity/${from}/fw24h/postcode/${outward}`, { headers: { 'Accept': 'application/json' } });
-  } catch (e) { const n = new Error('network'); n.network = true; throw n; }
-  let json = null;
-  try { json = await res.json(); } catch (e) {}
-  if (!res.ok) {
-    throw new Error(json && json.error && json.error.message ? json.error.message
-      : 'The forecast service replied with an error (' + res.status + '). Try again in a minute.');
+    localStorage.setItem(FORECAST_KEY, JSON.stringify({
+      savedAt: Date.now(), postcode: state.postcode, region: state.region, regionId: state.regionId,
+      periods: state.periods.map(p => ({ from: p.from.getTime(), to: p.to.getTime(), g: p.g, mix: p.mix }))
+    }));
+  } catch (e) {}
+}
+// The last good forecast for this postcode, trimmed to what's still ahead.
+function loadSavedForecast(outward){
+  try {
+    const f = JSON.parse(localStorage.getItem(FORECAST_KEY) || 'null');
+    if (!f || f.postcode !== outward || !Array.isArray(f.periods)) return null;
+    const now = Date.now();
+    const periods = f.periods.filter(p => p.to > now)
+      .map(p => ({ from: new Date(p.from), to: new Date(p.to), g: p.g, mix: p.mix || [] }));
+    return periods.length >= 4 ? { savedAt: new Date(f.savedAt), region: f.region, regionId: f.regionId, periods } : null;
+  } catch (e) { return null; }
+}
+
+// Octopus can name the price region when NESO can't.
+async function lookupPriceLetter(outward){
+  try {
+    const j = await octoGet('/v1/industry/grid-supply-points/?postcode=' + encodeURIComponent(outward));
+    const g = j && j.results && j.results[0] && j.results[0].group_id;
+    const m = /^_?([A-HJ-NP])$/.exec(g || '');
+    return m ? m[1] : null;
+  } catch (e) { return null; }
+}
+
+function setNotice(text){ $('netcard').textContent = text || ''; $('netcard').hidden = !text; }
+function noticeText(){
+  if (state.source === 'national') {
+    return 'NESO\u2019s forecast for your area isn\u2019t available right now, so this shows the forecast for Great Britain as a whole. The grid mix isn\u2019t included. Tap refresh to try again.';
   }
-  const payload = json && (Array.isArray(json.data) ? json.data[0] : json.data);
-  if (!payload || !Array.isArray(payload.data) || payload.data.length < 4) {
-    throw new Error('No forecast came back for ' + outward + '. Check it’s a postcode in Great Britain.');
+  if (state.source === 'saved') {
+    return 'NESO\u2019s forecast isn\u2019t available right now. This is the forecast saved at ' + fmtTime(state.savedAt) +
+      ' ' + dayWord(state.savedAt) + ', so it may be out of date. Tap refresh to try again.';
   }
-  return payload;
+  return '';
 }
 
 function setStatus(msg, cls){
@@ -924,26 +996,47 @@ async function run(raw){
   setStatus('Getting the next 24 hours for ' + outward + '…', 'loading');
   ['go', 'goSet'].forEach(id => $(id).disabled = true);
   $('refresh').classList.add('spin');
+  const sameArea = state.postcode === outward || state.savedPostcode === outward;
+  const known = sameArea ? state.regionId : null;
   try {
-    const payload = await fetchForecast(outward);
+    const { payload, source } = await fetchForecast(outward, known);
+    const rid = REGION_LETTER[payload.regionid] ? payload.regionid : known;
     state.postcode = outward;
-    state.region = { name: payload.shortname || 'your region', dno: payload.dnoregion || '',
-                     letter: REGION_LETTER[payload.regionid] || null };
+    state.regionId = rid || null;
+    state.region = { name: source === 'national' ? 'Great Britain' : (payload.shortname || 'your region'),
+                     dno: payload.dnoregion || '', letter: REGION_LETTER[rid] || null };
     state.periods = payload.data.slice(0, 48).map(p => ({
       from: new Date(p.from), to: new Date(p.to), g: p.intensity.forecast, mix: p.generationmix || []
     }));
+    state.source = source; state.savedAt = null;
+    if (!state.region.letter && state.tariff !== 'none' && !state.codeRegion[state.tariff]) {
+      state.region.letter = await lookupPriceLetter(outward);
+    }
+    if (source !== 'national') saveForecast();
+  } catch (err) {
+    const saved = loadSavedForecast(outward);
+    if (!saved) {
+      setNotice(err.network ? 'Couldn’t reach the carbon forecast service. Check your internet connection and tap refresh.' : '');
+      setStatus(err.network ? 'Couldn’t reach the forecast service.' : err.message, 'error');
+      ['go', 'goSet'].forEach(id => $(id).disabled = false);
+      $('refresh').classList.remove('spin');
+      return;
+    }
+    state.postcode = outward;
+    state.region = saved.region; state.regionId = saved.regionId || state.regionId;
+    state.periods = saved.periods;
+    state.source = 'saved'; state.savedAt = saved.savedAt;
+  }
+  try {
     state.priceSets = {}; state.priceErr = {};
     state.savedPostcode = outward;
     state.updated = new Date();
     state.animate = true; state.cursor = null;
     savePrefs();
     setStatus('');
-    $('netcard').hidden = true;
+    setNotice(noticeText());
     renderAll();
     if (state.tariff !== 'none') { await loadPrices(state.tariff); renderAll(); }
-  } catch (err) {
-    if (err.network) { $('netcard').hidden = false; setStatus('Couldn’t reach the forecast service.', 'error'); }
-    else setStatus(err.message, 'error');
   } finally {
     ['go', 'goSet'].forEach(id => $(id).disabled = false);
     $('refresh').classList.remove('spin');
@@ -1234,7 +1327,7 @@ function renderReadout(plan){
   const top = (p.mix || []).slice().sort((a, b) => b.perc - a.perc)[0];
   $('readout').innerHTML = '<b>' + fmtTime(p.from) + ' ' + dayWord(p.from) + '</b><span>' + p.g + ' gCO₂/kWh</span>' +
     (prices ? '<span>' + (prices[i] !== null ? fmtRate(prices[i]) + '/kWh' : 'price not out yet') + '</span>' : '') +
-    '<span class="muted">' + lc + '% low-carbon' + (top ? ', mostly ' + top.fuel : '') + '</span>';
+    (top ? '<span class="muted">' + lc + '% low-carbon, mostly ' + top.fuel + '</span>' : '');
 }
 function bindChart(){
   const box = $('chart');
@@ -1255,6 +1348,7 @@ function bindChart(){
 
 /* --- grid tab --- */
 function renderGridEmpty(){
+  $('gridEmpty').innerHTML = '<p>Get a forecast on the Plan tab first.</p>';
   $('gridEmpty').hidden = false; $('mixNowCard').hidden = true; $('mixDayCard').hidden = true;
   $('gridSub').textContent = '';
 }
@@ -1278,6 +1372,11 @@ function stackHTML(m){
 }
 function renderGrid(plan){
   const P = state.periods, i = state.nowIdx;
+  if (!P.some(p => p.mix && p.mix.length)) {
+    renderGridEmpty();
+    $('gridEmpty').innerHTML = '<p>The grid mix isn’t available right now, because NESO’s forecast for your area isn’t. It will come back when their regional forecast does.</p>';
+    return;
+  }
   $('gridEmpty').hidden = true; $('mixNowCard').hidden = false; $('mixDayCard').hidden = false;
   $('gridSub').textContent = 'Forecast generation mix for ' + state.region.name + '. Low-carbon means wind, solar, hydro, nuclear and biomass.';
 
