@@ -37,7 +37,7 @@
     --paper-grid:rgba(27,42,35,.04);
     --chart-rule:rgba(27,42,35,.12);
     --chart-divider:rgba(27,42,35,.35);
-    --placeholder:#97A39B;
+    --placeholder:#97A39B; --rec:#2468A6;
     --notice-bg:rgba(242,194,48,.18); --notice-edge:rgba(27,42,35,.3);
     --radius:12px;
     --nav-h:62px;
@@ -55,7 +55,7 @@
       --sel-bg:#F2C230; --sel-fg:#1B2A23; --sel-accent:#1B2A23;
       --band-rgb:77,181,127; --paper-grid:rgba(228,236,230,.03);
       --chart-rule:rgba(228,236,230,.13); --chart-divider:rgba(228,236,230,.35);
-      --placeholder:#6E7F76; --notice-bg:rgba(242,194,48,.12); --notice-edge:rgba(242,194,48,.35);
+      --placeholder:#6E7F76; --rec:#7CBBF0; --notice-bg:rgba(242,194,48,.12); --notice-edge:rgba(242,194,48,.35);
       color-scheme:dark;
     }
   }
@@ -67,7 +67,7 @@
     --sel-bg:#F2C230; --sel-fg:#1B2A23; --sel-accent:#1B2A23;
     --band-rgb:77,181,127; --paper-grid:rgba(228,236,230,.03);
     --chart-rule:rgba(228,236,230,.13); --chart-divider:rgba(228,236,230,.35);
-    --placeholder:#6E7F76; --notice-bg:rgba(242,194,48,.12); --notice-edge:rgba(242,194,48,.35);
+    --placeholder:#6E7F76; --rec:#7CBBF0; --notice-bg:rgba(242,194,48,.12); --notice-edge:rgba(242,194,48,.35);
     color-scheme:dark;
   }
   *{box-sizing:border-box;margin:0;padding:0}
@@ -159,7 +159,7 @@
   #chart svg{display:block;width:100%;height:auto}
   svg text{font-family:var(--mono)}
   .bar.low{fill:var(--low)} .bar.mid{fill:var(--mid)} .bar.high{fill:var(--high)}
-  .bar.dim{opacity:.35}
+  .bar.past{opacity:.42}
   @media (prefers-reduced-motion: no-preference){
     .grow .bar{transform-box:fill-box;transform-origin:center bottom;animation:grow .5s ease-out backwards;animation-delay:calc(var(--d) * 8ms)}
     @keyframes grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
@@ -169,10 +169,14 @@
     display:flex;flex-wrap:wrap;gap:2px 10px;align-items:baseline;
   }
   .readout b{font-weight:600}
+  .readout .rec-t{color:var(--rec);font-weight:600}
   .legend{display:flex;flex-wrap:wrap;gap:4px 12px;margin:6px 6px 0;font-family:var(--mono);font-size:.7rem;color:var(--ink-muted)}
   .legend span{display:inline-flex;align-items:center;gap:5px}
   .legend i{width:10px;height:10px;border-radius:2px;display:inline-block}
   .legend i.band{background:var(--low-tint);border:1.5px solid var(--low)}
+  .legend i.rec{height:0;border-top:2.5px solid var(--rec);border-radius:0;width:14px}
+  .viewseg{margin:0 6px 8px}
+  .viewseg button{padding:4px 12px;font-size:.76rem}
   .legend i.pline{height:0;border-top:2px solid var(--ink);border-radius:0;width:14px}
 
   /* ---------- appliance ---------- */
@@ -308,6 +312,10 @@
       <section class="now" id="now" aria-live="polite"></section>
 
       <section class="card chart-card" aria-label="Carbon forecast chart">
+        <div class="seg viewseg" id="viewSeg" role="group" aria-label="Chart range">
+          <button type="button" data-view="today">Today</button>
+          <button type="button" data-view="next">Next 24 hours</button>
+        </div>
         <div class="readout" id="readout" aria-live="polite"></div>
         <div id="chart"></div>
         <div class="legend">
@@ -315,6 +323,7 @@
           <span><i style="background:var(--mid)"></i>middle</span>
           <span><i style="background:var(--high)"></i>dirtiest third</span>
           <span><i class="band"></i>your start</span>
+          <span id="recKey" hidden><i class="rec"></i>recorded (GB average)</span>
           <span id="priceKey" hidden><i class="pline"></i>price</span>
         </div>
       </section>
@@ -424,7 +433,8 @@
     <div class="card about small muted">
       <p>Forecast data from the <a href="https://carbonintensity.org.uk" rel="noopener">NESO Carbon Intensity API</a> (CC&nbsp;BY&nbsp;4.0). Regional forecasts are half-hourly, Great Britain only, and are revised every 30 minutes, so check again before you press start.</p>
       <p>Prices come from Octopus Energy&rsquo;s public tariff data for your region, including VAT, excluding the standing charge. Agile prices for the next day usually appear in the late afternoon; Tracker is one price per day.</p>
-      <p>Appliance profiles are typical shapes: heating bursts stay at the start and end of a cycle and the quiet middle stretches with run time. Bar colours compare each half-hour with the rest of your day.</p>
+      <p>Appliance profiles are typical shapes: heating bursts stay at the start and end of a cycle and the quiet middle stretches with run time. Bar colours compare each half-hour with the next 24 hours.</p>
+      <p>In the Today view, faded bars are half-hours that have passed. NESO only publishes recorded carbon for Great Britain as a whole, so those bars are its estimate for your region and the blue line is the recorded GB average.</p>
     </div>
   </section>
 </div>
@@ -714,7 +724,7 @@ const state = {
   tariff:'none', lean:0.5, priceSets:{}, priceErr:{}, loadingPrices:false,
   codes:{ agile:'auto', tracker:'auto' }, codeRegion:{ agile:null, tracker:null },
   savedPostcode:null, tab:'plan', animate:false, updated:null, cursor:null, theme:'system',
-  regionId:null, source:'postcode', savedAt:null
+  regionId:null, source:'postcode', savedAt:null, view:'today', history:{}, runId:0
 };
 
 // Tracker versions still in use; each has its own pricing formula.
@@ -746,6 +756,7 @@ function loadPrefs(){
     if (p.postcode && normalisePostcode(p.postcode)) state.savedPostcode = normalisePostcode(p.postcode);
     if (APPLIANCES.some(a => a.id === p.sel)) state.sel = p.sel;
     if (p.theme === 'light' || p.theme === 'dark') state.theme = p.theme;
+    if (p.view === 'today' || p.view === 'next') state.view = p.view;
     if (Number.isInteger(p.regionId) && p.regionId >= 1 && p.regionId <= 17) state.regionId = p.regionId;
     ['agile', 'tracker'].forEach(k => {
       const c = p.codes && p.codes[k];
@@ -769,7 +780,7 @@ function savePrefs(){
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({
       tariff: state.tariff, lean: state.lean, postcode: state.savedPostcode, sel: state.sel, theme: state.theme,
-      regionId: state.regionId,
+      regionId: state.regionId, view: state.view,
       codes: state.codes, codeRegion: state.codeRegion, custom: state.custom
     }));
   } catch (e) {}
@@ -850,7 +861,7 @@ async function loadPrices(kind){
     if (!prices.some(v => v !== null)) throw new Error('no rates');
     let lastIdx = -1;
     prices.forEach((v, i) => { if (v !== null) lastIdx = i; });
-    state.priceSets[kind] = { code, letter, prices, pricedUntil: lastIdx >= 0 ? P[lastIdx].to : null,
+    state.priceSets[kind] = { code, letter, prices, rates: j.results || [], pricedUntil: lastIdx >= 0 ? P[lastIdx].to : null,
                               complete: prices.every(v => v !== null) };
   } catch (e) {
     state.priceErr[kind] = true;
@@ -896,7 +907,8 @@ function fmtRange(start, end){
 const FORECAST_KEY = 'wattoclock-forecast';
 const REGION_ID_BY_LETTER = Object.keys(REGION_LETTER).reduce((m, id) => { m[REGION_LETTER[id]] = +id; return m; }, {});
 
-function halfHourISO(d){ return new Date(Math.floor(d.getTime() / 1800e3) * 1800e3).toISOString().slice(0, 16) + 'Z'; }
+// One minute past the half-hour: asked on the exact boundary, NESO can include the slot before.
+function halfHourISO(d){ return new Date(Math.floor(d.getTime() / 1800e3) * 1800e3 + 60e3).toISOString().slice(0, 16) + 'Z'; }
 function regionalPayload(json){
   const p = json && (Array.isArray(json.data) ? json.data[0] : json.data);
   return p && Array.isArray(p.data) && p.data.length >= 4 ? p : null;
@@ -939,6 +951,70 @@ async function fetchForecast(outward, knownRegionId){
     : 'NESO isn\u2019t returning a forecast right now. Try again in a little while.');
   err.network = netFails === tries;
   throw err;
+}
+
+function dayStart(d){ return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+// Half-hours already finished today: NESO's estimate for the region, plus the
+// recorded figure, which exists only for Great Britain as a whole.
+async function loadHistory(outward){
+  const now = new Date(), start = dayStart(now);
+  const end = new Date(Math.floor(now.getTime() / 1800e3) * 1800e3);
+  if (end <= start) return {};
+  const range = new Date(start.getTime() + 60e3).toISOString().slice(0, 16) + 'Z/' + end.toISOString().slice(0, 16) + 'Z';
+  const get = async path => {
+    try {
+      const r = await fetch(API + path, { headers: { 'Accept': 'application/json' } });
+      return r.ok ? await r.json() : null;
+    } catch (e) { return null; }
+  };
+  const area = state.regionId ? 'regionid/' + state.regionId : 'postcode/' + outward;
+  const [reg, nat] = await Promise.all([
+    state.source === 'national' ? null : get('/regional/intensity/' + range + '/' + area),
+    get('/intensity/' + range)
+  ]);
+  const out = {};
+  const slot = x => {
+    const t = Date.parse(x.from);
+    if (!(t >= start.getTime() && t < end.getTime())) return null;
+    return out[t] || (out[t] = { g:null, mix:[], actual:null, gbForecast:null });
+  };
+  const num = v => typeof v === 'number' ? v : null;
+  const rp = reg && (Array.isArray(reg.data) ? reg.data[0] : reg.data);
+  ((rp && Array.isArray(rp.data)) ? rp.data : []).forEach(x => {
+    const s = slot(x);
+    if (s) { s.g = num(x.intensity && x.intensity.forecast); s.mix = x.generationmix || []; }
+  });
+  ((nat && Array.isArray(nat.data)) ? nat.data : []).forEach(x => {
+    const s = slot(x);
+    if (!s || !x.intensity) return;
+    s.actual = num(x.intensity.actual); s.gbForecast = num(x.intensity.forecast);
+    if (state.source === 'national') s.g = s.gbForecast;
+  });
+  return out;
+}
+
+// The half-hours the chart draws. `plan` is the slot's place in the forecast, or -1.
+function viewSlots(){
+  const P = state.periods, now = Date.now();
+  let slots;
+  if (state.view === 'next') {
+    slots = P.map((p, i) => ({ from:p.from, to:p.to, g:p.g, mix:p.mix, plan:i, past:false, actual:null, gbForecast:null }));
+  } else {
+    const a = dayStart(new Date()), b = new Date(a.getFullYear(), a.getMonth(), a.getDate() + 1);
+    const at = {};
+    P.forEach((p, i) => { at[p.from.getTime()] = i; });
+    slots = [];
+    for (let t = a.getTime(); t < b.getTime(); t += 1800e3) {
+      const i = at[t], h = state.history[t], past = t + 1800e3 <= now;
+      const src = i !== undefined ? P[i] : h;
+      slots.push({ from:new Date(t), to:new Date(t + 1800e3), g:src ? src.g : null, mix:(src && src.mix) || [],
+        plan:i === undefined ? -1 : i, past, actual:h ? h.actual : null, gbForecast:h ? h.gbForecast : null });
+    }
+  }
+  const set = activeSet();
+  const pr = set ? alignPrices(slots, set.rates) : null;
+  slots.forEach((s, i) => { s.price = pr ? pr[i] : null; });
+  return slots;
 }
 
 function saveForecast(){
@@ -996,6 +1072,7 @@ async function run(raw){
   setStatus('Getting the next 24 hours for ' + outward + '…', 'loading');
   ['go', 'goSet'].forEach(id => $(id).disabled = true);
   $('refresh').classList.add('spin');
+  const runId = ++state.runId;
   const sameArea = state.postcode === outward || state.savedPostcode === outward;
   const known = sameArea ? state.regionId : null;
   try {
@@ -1005,9 +1082,9 @@ async function run(raw){
     state.regionId = rid || null;
     state.region = { name: source === 'national' ? 'Great Britain' : (payload.shortname || 'your region'),
                      dno: payload.dnoregion || '', letter: REGION_LETTER[rid] || null };
-    state.periods = payload.data.slice(0, 48).map(p => ({
+    state.periods = payload.data.map(p => ({
       from: new Date(p.from), to: new Date(p.to), g: p.intensity.forecast, mix: p.generationmix || []
-    }));
+    })).filter(p => p.to > new Date()).slice(0, 48);
     state.source = source; state.savedAt = null;
     if (!state.region.letter && state.tariff !== 'none' && !state.codeRegion[state.tariff]) {
       state.region.letter = await lookupPriceLetter(outward);
@@ -1035,7 +1112,9 @@ async function run(raw){
     savePrefs();
     setStatus('');
     setNotice(noticeText());
+    state.history = {};
     renderAll();
+    loadHistory(outward).then(h => { if (runId === state.runId) { state.history = h; renderAll(); } });
     if (state.tariff !== 'none') { await loadPrices(state.tariff); renderAll(); }
   } finally {
     ['go', 'goSet'].forEach(id => $(id).disabled = false);
@@ -1210,16 +1289,19 @@ function chartWidth(){
 }
 let chartGeom = null;
 function drawChart(plan){
-  const P = state.periods, vals = P.map(p => p.g), N = P.length;
-  const prices = activePrices();
+  const S = viewSlots(), N = S.length;
+  const prices = S.some(p => p.price !== null) ? S.map(p => p.price) : null;
+  const recorded = S.some(p => p.actual !== null);
+  $('recKey').hidden = !recorded;
+  document.querySelectorAll('#viewSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
   const W = chartWidth();
   const padL = 30, padR = prices ? 32 : 8, padT = 24, plotH = Math.round(Math.min(220, Math.max(160, W * 0.48))), axisH = 34;
   const H = padT + plotH + axisH;
   const plotW = W - padL - padR, pitch = plotW / N, barW = Math.max(2, pitch * 0.74);
-  const gMax = Math.max(50, Math.ceil(Math.max.apply(null, vals) / 50) * 50);
+  const gMax = Math.max(50, Math.ceil(Math.max.apply(null, S.map(p => Math.max(p.g || 0, p.actual || 0))) / 50) * 50);
   const y = g => padT + plotH - (g / gMax) * plotH;
   const x0 = i => padL + i * pitch;
-  let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="Carbon intensity for each half-hour over the next 24 hours">';
+  let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="Carbon intensity for each half-hour, ' + (state.view === 'today' ? 'midnight to midnight today' : 'next 24 hours') + '">';
 
   [0, gMax / 2, gMax].forEach(g => {
     s += '<line x1="' + padL + '" y1="' + y(g) + '" x2="' + (padL + plotW) + '" y2="' + y(g) + '" style="stroke:var(--chart-rule)"/>';
@@ -1229,18 +1311,35 @@ function drawChart(plan){
   // start window, shaded by how hard the appliance draws in each slot
   const { pick, n, wn } = plan;
   const maxWn = Math.max.apply(null, wn);
-  for (let j = 0; j < n; j++) {
-    s += '<rect x="' + x0(pick.i + j) + '" y="' + padT + '" width="' + pitch + '" height="' + plotH +
+  const v0 = S.findIndex(p => p.plan >= pick.i && p.plan < pick.i + n);
+  const shown = v0 < 0 ? 0 : S.filter(p => p.plan >= pick.i && p.plan < pick.i + n).length;
+  for (let k = 0; k < shown; k++) {
+    const j = S[v0 + k].plan - pick.i;
+    s += '<rect x="' + x0(v0 + k) + '" y="' + padT + '" width="' + pitch + '" height="' + plotH +
       '" style="fill:rgba(var(--band-rgb),' + (0.07 + 0.2 * wn[j] / maxWn).toFixed(2) + ')"/>';
   }
-  s += '<rect x="' + x0(pick.i) + '" y="' + padT + '" width="' + (n * pitch) + '" height="' + plotH + '" fill="none" style="stroke:var(--low)" stroke-width="1.5" rx="3"/>';
+  if (shown) s += '<rect x="' + x0(v0) + '" y="' + padT + '" width="' + (shown * pitch) + '" height="' + plotH + '" fill="none" style="stroke:var(--low)" stroke-width="1.5" rx="3"/>';
 
   const off = (pitch - barW) / 2;
   for (let i = 0; i < N; i++) {
-    const cls = classify(vals[i], state.terc);
-    const yy = y(vals[i]), h = Math.max(2, padT + plotH - yy);
+    if (S[i].g === null) continue;
+    const cls = classify(S[i].g, state.terc) + (S[i].past ? ' past' : '');
+    const yy = y(S[i].g), h = Math.max(2, padT + plotH - yy);
     s += '<rect class="bar ' + cls + '" style="--d:' + i + '" x="' + (x0(i) + off).toFixed(2) + '" y="' + yy.toFixed(2) +
       '" width="' + barW.toFixed(2) + '" height="' + h.toFixed(2) + '" rx="1.5"/>';
+  }
+
+  if (recorded) {
+    let d = '', open = false, last = null;
+    S.forEach((p, i) => {
+      if (p.actual === null) { open = false; return; }
+      last = [(x0(i) + pitch / 2).toFixed(1), y(p.actual).toFixed(1)];
+      d += (open ? 'L' : 'M') + last.join(' ') + ' ';
+      open = true;
+    });
+    s += '<path id="recLine" d="' + d + '" fill="none" style="stroke:var(--card)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>';
+    s += '<path d="' + d + '" fill="none" style="stroke:var(--rec)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>';
+    s += '<circle cx="' + last[0] + '" cy="' + last[1] + '" r="3.5" style="fill:var(--rec);stroke:var(--card)" stroke-width="1.5"/>';
   }
 
   if (prices) {
@@ -1267,7 +1366,7 @@ function drawChart(plan){
   // time axis every 3 hours; day label at midnight
   s += '<line x1="' + padL + '" y1="' + (padT + plotH) + '" x2="' + (padL + plotW) + '" y2="' + (padT + plotH) + '" style="stroke:var(--ink)" stroke-width="1.2"/>';
   for (let i = 0; i < N; i++) {
-    const d = P[i].from;
+    const d = S[i].from;
     if (d.getHours() === 0 && d.getMinutes() === 0) {
       s += '<line x1="' + x0(i) + '" y1="' + padT + '" x2="' + x0(i) + '" y2="' + (padT + plotH + 26) + '" style="stroke:var(--chart-divider)" stroke-dasharray="3 3"/>';
       s += '<text x="' + (x0(i) + 3) + '" y="' + (padT + plotH + 28) + '" font-size="9.5" font-weight="600" style="fill:var(--ink)">' +
@@ -1278,14 +1377,18 @@ function drawChart(plan){
     }
   }
 
+  if (state.view === 'today') {
+    s += '<text x="' + (padL + plotW + (prices ? 14 : 6)) + '" y="' + (padT + plotH + 14) + '" text-anchor="end" font-size="9.5" style="fill:var(--ink-muted)">24:00</text>';
+  }
+
   // now needle and start label
-  const t0 = P[0].from.getTime(), t1 = P[N - 1].to.getTime();
+  const t0 = S[0].from.getTime(), t1 = S[N - 1].to.getTime();
   const nx = padL + Math.min(1, Math.max(0, (Date.now() - t0) / (t1 - t0))) * plotW;
   s += '<line x1="' + nx + '" y1="' + (padT - 6) + '" x2="' + nx + '" y2="' + (padT + plotH) + '" style="stroke:var(--ink)"/>';
   s += '<rect x="' + Math.max(0, nx - 16) + '" y="4" width="32" height="15" rx="7.5" fill="#F2C230" style="stroke:var(--on-signal)" stroke-width="1.1"/>';
   s += '<text x="' + Math.max(16, nx) + '" y="14.5" text-anchor="middle" font-size="8.5" font-weight="600" style="fill:var(--on-signal)">NOW</text>';
-  const sx = x0(pick.i) + n * pitch / 2;
-  if (Math.abs(sx - nx) > 40) {
+  const sx = Math.min(W - 18, x0(v0) + shown * pitch / 2);
+  if (shown && Math.abs(sx - nx) > 40) {
     s += '<text x="' + sx + '" y="16" text-anchor="middle" font-size="9" font-weight="600" style="fill:var(--low)">START</text>';
   }
   s += '<line id="cursor" x1="0" y1="' + padT + '" x2="0" y2="' + (padT + plotH) + '" style="stroke:var(--ink)" stroke-width="1.2" visibility="hidden"/>';
@@ -1315,18 +1418,28 @@ function moveCursor(i){
   c.setAttribute('x1', x); c.setAttribute('x2', x); c.setAttribute('visibility', 'visible');
 }
 function renderReadout(plan){
-  const P = state.periods, prices = activePrices(), i = state.cursor;
-  if (i === null || !P[i]) {
+  const P = state.periods, S = viewSlots(), i = state.cursor;
+  if (i === null || !S[i]) {
     const { pick, n } = plan;
+    const visible = S.some(p => p.plan >= pick.i && p.plan < pick.i + n);
     $('readout').innerHTML = '<b>Your start: ' + fmtRange(P[pick.i].from, P[pick.i + n - 1].to) + '</b>' +
-      '<span class="muted">Drag across the chart for details.</span>';
+      '<span class="muted">' + (visible ? 'Drag across the chart for details.' : 'Tap Next 24 hours to see it on the chart.') + '</span>';
     return;
   }
-  const p = P[i];
+  const p = S[i];
+  const when = '<b>' + fmtTime(p.from) + ' ' + dayWord(p.from) + '</b>';
+  const price = activeSet() ? '<span>' + (p.price !== null ? fmtRate(p.price) + '/kWh' : 'price not out yet') + '</span>' : '';
+  if (p.past) {
+    const gb = p.actual !== null
+      ? '<span class="rec-t">GB recorded ' + p.actual + ' g' + (p.gbForecast !== null ? ' (forecast ' + p.gbForecast + ')' : '') + '</span>'
+      : '<span class="muted">GB figure not recorded</span>';
+    const area = state.source === 'national' ? '' : '<span>' + (p.g !== null ? state.region.name + ' est. ' + p.g + ' g' : 'No ' + state.region.name + ' data') + '</span>';
+    $('readout').innerHTML = when + area + gb + price;
+    return;
+  }
   const lc = lowCarbonShare(p.mix);
   const top = (p.mix || []).slice().sort((a, b) => b.perc - a.perc)[0];
-  $('readout').innerHTML = '<b>' + fmtTime(p.from) + ' ' + dayWord(p.from) + '</b><span>' + p.g + ' gCO₂/kWh</span>' +
-    (prices ? '<span>' + (prices[i] !== null ? fmtRate(prices[i]) + '/kWh' : 'price not out yet') + '</span>' : '') +
+  $('readout').innerHTML = when + '<span>' + (p.g !== null ? p.g + ' gCO\u2082/kWh' : 'No forecast yet') + '</span>' + price +
     (top ? '<span class="muted">' + lc + '% low-carbon, mostly ' + top.fuel + '</span>' : '');
 }
 function bindChart(){
@@ -1590,6 +1703,9 @@ document.addEventListener('visibilitychange', () => {
       Date.now() - state.updated.getTime() > 30 * 60e3) run(state.postcode);
 });
 
+document.querySelectorAll('#viewSeg button').forEach(b => b.addEventListener('click', () => {
+  state.view = b.dataset.view; state.cursor = null; savePrefs(); renderAll();
+}));
 bindChart();
 loadPrefs();
 applyTheme();
