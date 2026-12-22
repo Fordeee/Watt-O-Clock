@@ -179,11 +179,22 @@
   .legend i.pline{height:0;border-top:2px solid var(--ink);border-radius:0;width:14px}
 
   /* ---------- plan ---------- */
+  .pctl{display:flex;flex-direction:column;gap:12px}
+  .doneby{display:flex;flex-wrap:wrap;align-items:center;gap:8px 9px}
+  .doneby label{font-weight:600}
+  .doneby .muted{font-size:.85rem;flex:1 1 auto}
+  input[type=time]{font-family:var(--mono);font-size:1.1rem;font-weight:600;color:var(--ink);background:var(--paper);border:1.5px solid var(--ink);border-radius:10px;padding:8px 10px;min-width:104px;min-height:44px}
+  .lean3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+  .lean3 button{font-size:.88rem;background:var(--paper);border:1.5px solid var(--ink);border-radius:999px;padding:9px 0;cursor:pointer}
+  .lean3 button[aria-checked="true"]{background:var(--sel-bg);color:var(--sel-accent);border-color:var(--sel-bg)}
   .plist{padding:0 14px}
   .prow + .prow{border-top:1px solid var(--hairline)}
   .phead{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;width:100%;padding:14px 0;background:none;border:none;text-align:left;cursor:pointer}
   .phead .pn{font-weight:600;font-size:1.02rem}
-  .phead .ps{font-size:.82rem;color:var(--ink-muted)}
+  .phead .ps{font-size:.85rem;color:var(--ink-muted)}
+  .phead .pg{grid-column:1 / -1;font-size:.85rem;color:var(--low)}
+  .phead .pg.flat{color:var(--ink-muted)}
+  .phead .pg.late{color:var(--high)}
   .phead .pt{font-family:var(--display);font-weight:800;font-size:1.7rem;line-height:1.05;text-align:right}
   .phead .pd{font-size:.82rem;color:var(--ink-muted);text-align:right}
   .pbody{padding:2px 0 16px;display:flex;flex-direction:column;gap:14px}
@@ -192,17 +203,6 @@
   .stepper button{width:40px;height:38px;border:none;background:var(--paper);cursor:pointer;font-size:1.1rem;line-height:1}
   .stepper button:disabled{opacity:.35;cursor:default}
   .stepper output{font-family:var(--mono);font-size:.9rem;font-weight:600;min-width:56px;text-align:center}
-  .waitopts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:7px 0 6px}
-  .waitopts button{font-family:var(--mono);font-size:.86rem;background:var(--paper);border:1.5px solid var(--ink);border-radius:999px;padding:8px 0;cursor:pointer}
-  .waitopts button[aria-pressed="true"]{background:var(--sel-bg);color:var(--sel-accent);border-color:var(--sel-bg)}
-  .choice{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:7px}
-  .opt{border:1.5px solid var(--hairline);border-radius:10px;background:var(--paper);padding:8px 8px 7px;cursor:pointer;text-align:left;min-width:0;display:flex;flex-direction:column}
-  .opt .ol{font-size:.8rem;color:var(--ink-muted)}
-  .opt .ot{font-family:var(--mono);font-weight:600;font-size:.98rem;margin-top:2px}
-  .opt .od{font-size:.72rem;color:var(--ink-muted)}
-  .opt .of{font-family:var(--mono);font-size:.72rem;margin-top:3px}
-  .opt[aria-checked="true"]{border-color:var(--ink);background:var(--card)}
-  .opt[aria-checked="true"] .ol{color:var(--ink);font-weight:600}
   .psum{font-size:.92rem}
   .pnote{font-size:.82rem;color:var(--ink-muted)}
   .pnote:empty{display:none}
@@ -326,6 +326,19 @@
   <section id="tab-plan" class="stack-v" hidden>
     <h2 class="sec">When to press start</h2>
     <p class="small muted" id="planNow"></p>
+    <div class="card pctl" id="planCtl" hidden>
+      <div class="doneby">
+        <label for="doneBy">Done by</label>
+        <input id="doneBy" type="time">
+        <span class="muted" id="doneDay" aria-live="polite"></span>
+        <button class="linkbtn" id="doneClear" type="button" hidden>Clear</button>
+      </div>
+      <div class="lean3" id="leanSeg" role="radiogroup" aria-label="Priority" hidden>
+        <button type="button" role="radio" data-lean="0">Greenest</button>
+        <button type="button" role="radio" data-lean="0.5">Balanced</button>
+        <button type="button" role="radio" data-lean="1">Cheapest</button>
+      </div>
+    </div>
     <div class="card" id="planEmpty"></div>
     <div class="card plist" id="planList" hidden></div>
     <p class="pnote" id="planNote"></p>
@@ -670,19 +683,15 @@ const FUEL_COLOURS = {
 const FUEL_LABEL = { wind:'Wind', solar:'Solar', hydro:'Hydro', nuclear:'Nuclear', biomass:'Biomass',
   imports:'Imports', other:'Other', gas:'Gas', coal:'Coal' };
 
-// How long someone can wait to start, in hours. The deadline is stored as a
-// clock time, so it doesn't slide forward each time the app is opened.
-const WAITS = [4, 8, 12, 24, 48];
 const DAY_SLOTS = 48;
 const LEANS = [0, 0.5, 1];
-const LEAN_LABEL = ['Greenest', 'Balanced', 'Cheapest'];
 
 const state = {
   postcode:null, region:null, periods:[], terc:null, custom:{}, nowIdx:0,
   tariff:'none', lean:0.5, priceSets:{}, priceErr:{}, loadingPrices:false,
   codes:{ agile:'auto', tracker:'auto' }, codeRegion:{ agile:null, tracker:null },
   savedPostcode:null, tab:'grid', animate:false, updated:null, cursor:null, theme:'system',
-  regionId:null, source:'postcode', savedAt:null, view:'today', history:{}, runId:0, waits:{}, hidden:{}, open:null
+  regionId:null, source:'postcode', savedAt:null, view:'today', history:{}, runId:0, doneBy:null, hidden:{}, open:null
 };
 
 // Tracker versions still in use; each has its own pricing formula.
@@ -714,10 +723,9 @@ function loadPrefs(){
     if (p.postcode && normalisePostcode(p.postcode)) state.savedPostcode = normalisePostcode(p.postcode);
     if (p.hidden && typeof p.hidden === 'object') APPLIANCES.forEach(a => { if (p.hidden[a.id] === true) state.hidden[a.id] = true; });
     if (p.theme === 'light' || p.theme === 'dark') state.theme = p.theme;
-    if (p.waits && typeof p.waits === 'object') APPLIANCES.forEach(a => {
-      const w = p.waits[a.id];
-      if (w && WAITS.includes(w.h) && w.until > Date.now() && w.until <= Date.now() + 48 * 3600e3) state.waits[a.id] = { h: w.h, until: w.until };
-    });
+    if (p.doneBy && /^\d\d:\d\d$/.test(p.doneBy.time) && p.doneBy.until > Date.now() && p.doneBy.until <= Date.now() + 25 * 3600e3) {
+      state.doneBy = { time: p.doneBy.time, until: p.doneBy.until };
+    }
     if (p.view === 'today' || p.view === 'next') state.view = p.view;
     if (Number.isInteger(p.regionId) && p.regionId >= 1 && p.regionId <= 17) state.regionId = p.regionId;
     ['agile', 'tracker'].forEach(k => {
@@ -742,7 +750,7 @@ function savePrefs(){
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({
       tariff: state.tariff, lean: state.lean, postcode: state.savedPostcode, hidden: state.hidden, theme: state.theme,
-      regionId: state.regionId, view: state.view, waits: state.waits,
+      regionId: state.regionId, view: state.view, doneBy: state.doneBy,
       codes: state.codes, codeRegion: state.codeRegion, custom: state.custom
     }));
   } catch (e) {}
@@ -750,7 +758,7 @@ function savePrefs(){
 }
 function forgetPrefs(){
   try { localStorage.removeItem(PREFS_KEY); } catch (e) {}
-  state.savedPostcode = null; state.tariff = 'none'; state.lean = 0.5; state.custom = {}; state.waits = {}; state.hidden = {}; state.open = null;
+  state.savedPostcode = null; state.tariff = 'none'; state.lean = 0.5; state.custom = {}; state.doneBy = null; state.hidden = {}; state.open = null;
   state.theme = 'system'; applyTheme();
   state.codes = { agile:'auto', tracker:'auto' }; state.codeRegion = { agile:null, tracker:null };
   state.priceSets = {}; state.priceErr = {};
@@ -1099,12 +1107,18 @@ function appSlots(a, maxAvail){
 function autoKwh(a, prof){ return a.scale * prof.reduce((x, y) => x + y, 0); }
 function appKwh(a, prof){ const c = state.custom[a.id]; return (c && c.kwh) ? c.kwh : autoKwh(a, prof); }
 
-function waitFor(a){
-  const w = state.waits[a.id];
-  return w && w.until > Date.now() ? w : null;
+// "Done by" is stored as a moment, not just a clock time, so it can expire.
+function doneBy(){
+  if (state.doneBy && state.doneBy.until <= Date.now()) { state.doneBy = null; savePrefs(); }
+  return state.doneBy;
 }
-function setWait(id, h){
-  if (h === null) delete state.waits[id]; else state.waits[id] = { h, until: Date.now() + h * 3600e3 };
+function setDoneBy(time){
+  if (/^\d\d:\d\d$/.test(time || '')) {
+    const [h, m] = time.split(':').map(Number), now = new Date();
+    let d = new Date(now.getFullYear(), now.getMonth(), now.getDate(), h, m);
+    if (d <= now) d = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, h, m);
+    state.doneBy = { time, until: d.getTime() };
+  } else state.doneBy = null;
   savePrefs();
   renderAll();
 }
@@ -1114,14 +1128,14 @@ function planFor(a){
   const prof = buildProfile(a, n);
   const kwh = appKwh(a, prof);
   const prices = activePrices();
-  const wait = waitFor(a), i0 = state.nowIdx;
+  const by = doneBy(), i0 = state.nowIdx;
   const all = scoreStarts(vals, prices, prof);
-  let scores = all.filter(s => s.i >= i0 &&
-    (wait ? P[s.i].from.getTime() <= wait.until : s.i + n <= i0 + DAY_SLOTS));
-  if (!scores.length) scores = all;
-  const latest = scores[scores.length - 1].i;
-  const sumW = prof.reduce((x, y) => x + y, 0);
-  const wn = prof.map(x => x / sumW);
+  // Started now, a run ends n half-hours from this moment, not from the last half-hour mark.
+  const endOf = i => i === i0 ? Date.now() + n * 1800e3 : P[i + n - 1].to.getTime();
+  const ahead = all.filter(s => s.i >= i0);
+  let scores = ahead.filter(s => by ? endOf(s.i) <= by.until : s.i + n <= i0 + DAY_SLOTS);
+  const late = !!by && !scores.length;
+  if (!scores.length) scores = ahead.length ? ahead.slice(0, 1) : all;
   const green = minBy(scores, 'c');
   const cheap = prices ? minBy(scores, 'p') : null;
   const options = cheap ? LEANS.map(l => balancePick(scores, l)) : null;
@@ -1140,7 +1154,8 @@ function planFor(a){
     if (good.length) gain = 'saves ' + good.join(', ') + (bad.length ? ', ' + bad.join(', ') : '');
     else { gain = 'little to gain by waiting'; start = nowS; }
   } else if (nowS) gain = 'best time is now';
-  return { a, n, wn, kwh, scores, options, pick, start, gain, nowS, wait, latest };
+  if (late) gain = 'can\u2019t finish by ' + by.time;
+  return { a, n, kwh, scores, pick, start, gain, late, end: new Date(endOf(start.i)) };
 }
 
 /* --- rendering --- */
@@ -1198,6 +1213,7 @@ function renderPlan(){
   const mine = APPLIANCES.filter(a => !state.hidden[a.id]);
   const show = P.length > 0 && mine.length > 0;
   list.hidden = !show; empty.hidden = show;
+  $('planCtl').hidden = !show;
   if (!P.length) $('planNow').textContent = '';
   if (!show) {
     empty.textContent = P.length ? 'No appliances are switched on. Tick the ones you have in Settings.' : 'Get a forecast on the Grid tab first.';
@@ -1206,14 +1222,25 @@ function renderPlan(){
   }
   // Rebuilding the list would lose keyboard focus, so put it back afterwards.
   const focused = document.activeElement && list.contains(document.activeElement) ? document.activeElement.id : null;
+  const by = doneBy(), set = activeSet();
+  if (document.activeElement !== $('doneBy')) $('doneBy').value = by ? by.time : '';
+  $('doneDay').textContent = by ? dayWord(new Date(by.until)) : 'Any time in the next 24 hours';
+  $('doneClear').hidden = !by;
+  $('leanSeg').hidden = !set;
+  document.querySelectorAll('#leanSeg button').forEach(b => b.setAttribute('aria-checked', String(+b.dataset.lean === state.lean)));
+
+  const plans = mine.map(planFor);
   list.innerHTML = '';
-  mine.forEach(a => list.appendChild(planRow(planFor(a))));
+  plans.forEach(p => list.appendChild(planRow(p)));
   if (focused && $(focused)) $(focused).focus({ preventScroll: true });
 
   const name = TARIFF_NAME[state.tariff];
   $('planNote').textContent = state.tariff === 'none' ? ''
     : state.loadingPrices && !activeSet() ? 'Loading Octopus ' + name + ' prices\u2026'
-    : state.priceErr[state.tariff] ? 'Couldn\u2019t load ' + name + ' prices, so this is carbon only. Check the version in Settings or tap refresh.' : '';
+    : state.priceErr[state.tariff] ? 'Couldn\u2019t load ' + name + ' prices, so this is carbon only. Check the version in Settings or tap refresh.'
+    : set && set.pricedUntil && plans.some(p => p.scores.some(s => s.p === null))
+      ? 'Prices are published up to ' + fmtTime(set.pricedUntil) + ' ' + dayWord(set.pricedUntil) + ', so Balanced and Cheapest only include runs that finish by then.'
+    : '';
 }
 
 function el(tag, cls, html){
@@ -1223,25 +1250,22 @@ function el(tag, cls, html){
   return e;
 }
 function planRow(plan){
-  const P = state.periods, { a, n, start, gain, wait } = plan;
+  const P = state.periods, { a, n, kwh, pick, start, gain, late, end } = plan;
   const open = state.open === a.id, isNow = start.i === state.nowIdx, st = P[start.i].from;
   const row = el('div', 'prow');
+  const endDay = dayWord(end) === dayWord(isNow ? new Date() : st) ? '' : ' ' + dayWord(end);
   const head = el('button', 'phead',
     '<span class="pn">' + a.name + '</span><span class="pt">' + (isNow ? 'Now' : fmtTime(st)) + '</span>' +
-    '<span class="ps">' + fmtHours(n) + (wait ? ' \u00b7 can wait ' + wait.h + 'h' : '') + ' \u00b7 ' + gain + '</span>' +
-    '<span class="pd">' + (isNow ? '' : dayWord(st)) + '</span>');
+    '<span class="ps">' + fmtHours(n) + ' \u00b7 done ' + fmtTime(end) + endDay + '</span>' +
+    '<span class="pd">' + (isNow ? '' : dayWord(st)) + '</span>' +
+    '<span class="pg' + (late ? ' late' : isNow ? ' flat' : '') + '">' + gain.charAt(0).toUpperCase() + gain.slice(1) + '</span>');
   head.type = 'button'; head.id = 'head-' + a.id;
   head.setAttribute('aria-expanded', String(open));
   head.addEventListener('click', () => { state.open = open ? null : a.id; renderPlan(); });
   row.appendChild(head);
-  if (open) row.appendChild(planBody(plan, isNow));
-  return row;
-}
-function planBody(plan, isNow){
-  const P = state.periods, { a, n, kwh, scores, options, pick, start, wait, latest } = plan;
-  const body = el('div', 'pbody');
+  if (!open) return row;
 
-  // run time
+  const body = el('div', 'pbody');
   const run = el('div', 'prunrow', '<span class="k">Run time</span>');
   const step = el('div', 'stepper'); step.setAttribute('role', 'group'); step.setAttribute('aria-label', 'Run time');
   const mk = (sym, d, label, off) => {
@@ -1250,55 +1274,13 @@ function planBody(plan, isNow){
   };
   step.append(mk('\u2212', -1, 'Shorter run', n <= a.minSlots), el('output', '', fmtHours(n)),
               mk('+', 1, 'Longer run', n >= Math.min(a.maxSlots, P.length)));
-  run.appendChild(step); body.appendChild(run);
-
-  // how long it can wait
-  const w = el('div', '', '<span class="k">Can wait</span>');
-  const wo = el('div', 'waitopts'); wo.setAttribute('role', 'group'); wo.setAttribute('aria-label', 'How long it can wait');
-  WAITS.forEach(h => {
-    const on = !!wait && wait.h === h, b = el('button', '', h + 'h');
-    b.type = 'button'; b.id = 'wait' + h + '-' + a.id;
-    b.setAttribute('aria-pressed', String(on)); b.setAttribute('aria-label', 'Can wait ' + h + ' hours');
-    b.addEventListener('click', () => setWait(a.id, on ? null : h));
-    wo.appendChild(b);
-  });
-  const ls = P[latest].from;
-  w.append(wo, el('p', 'small muted', wait
-    ? 'Latest start ' + (latest === state.nowIdx ? 'now' : fmtTime(ls) + ' ' + dayWord(ls)) +
-      (ls.getTime() + 1800e3 <= wait.until ? ' (as far as the forecast reaches)' : '') + '. Tap ' + wait.h + 'h again to clear.'
-    : 'No limit set, so this looks at the next 24 hours.'));
-  body.appendChild(w);
-
-  // Greenest / Balanced / Cheapest
-  if (options) {
-    const c = el('div', '', '<span class="k">Priority for all appliances</span>');
-    const ch = el('div', 'choice'); ch.setAttribute('role', 'radiogroup'); ch.setAttribute('aria-label', 'Priority');
-    options.forEach((o, k) => {
-      const t = P[o.i].from, now = o.i === state.nowIdx;
-      const b = el('button', 'opt', '<span class="ol">' + LEAN_LABEL[k] + '</span><span class="ot">' + (now ? 'Now' : fmtTime(t)) + '</span>' +
-        '<span class="od">' + dayWord(t) + '</span><span class="of">' + fmtG(kwh * o.c) + ' \u00b7 ' + (o.p !== null ? fmtMoney(kwh * o.p) : 'no price yet') + '</span>');
-      b.type = 'button'; b.id = 'lean' + k + '-' + a.id; b.setAttribute('role', 'radio');
-      b.setAttribute('aria-checked', String(LEANS[k] === state.lean));
-      b.addEventListener('click', () => { state.lean = LEANS[k]; savePrefs(); renderAll(); });
-      ch.appendChild(b);
-    });
-    c.appendChild(ch); body.appendChild(c);
-  }
-
-  // what this start means
-  const end = isNow ? new Date(Date.now() + n * 1800e3) : P[start.i + n - 1].to;
-  let sum = 'Done by ' + fmtTime(end) + ' ' + dayWord(end) + '. About ' + fmtG(kwh * start.c) + ' CO\u2082' +
-    (start.p !== null ? ' and ' + fmtMoney(kwh * start.p) : '') + ' for the run.';
+  run.appendChild(step);
+  let sum = 'This run: about ' + fmtG(kwh * start.c) + ' CO\u2082' +
+    (start.p !== null ? ' and ' + fmtMoney(kwh * start.p) : activeSet() ? ' (no price yet)' : '') + '.';
   if (start.i !== pick.i) sum += ' Waiting until ' + fmtTime(P[pick.i].from) + ' ' + dayWord(P[pick.i].from) + ' would make very little difference.';
-  body.appendChild(el('p', 'psum', sum));
-
-  const notes = [], set = activeSet();
-  if (P[start.i].from.getTime() - Date.now() > 24 * 3600e3) notes.push('This start is more than a day away, so it\u2019s likely to change. Check again nearer the time.');
-  if (set && set.pricedUntil && scores.some(s => s.p === null)) {
-    notes.push('Prices are published up to ' + fmtTime(set.pricedUntil) + ' ' + dayWord(set.pricedUntil) + ', so Balanced and Cheapest only include runs that finish by then.');
-  }
-  if (notes.length) body.appendChild(el('p', 'pnote', notes.join(' ')));
-  return body;
+  body.append(run, el('p', 'psum', sum));
+  row.appendChild(body);
+  return row;
 }
 
 /* --- chart --- */
@@ -1687,6 +1669,18 @@ document.addEventListener('visibilitychange', () => {
 document.querySelectorAll('#viewSeg button').forEach(b => b.addEventListener('click', () => {
   state.view = b.dataset.view; state.cursor = null; savePrefs(); renderAll();
 }));
+$('doneBy').addEventListener('change', ev => setDoneBy(ev.target.value));
+$('doneClear').addEventListener('click', () => { $('doneBy').value = ''; setDoneBy(''); });
+document.querySelectorAll('#leanSeg button').forEach(b => b.addEventListener('click', () => {
+  state.lean = +b.dataset.lean; savePrefs(); renderAll();
+}));
+// Keep "now" and an expiring deadline right while the app stays open.
+let lastTick = Math.floor(Date.now() / 1800e3);
+setInterval(() => {
+  const tick = Math.floor(Date.now() / 1800e3);
+  if (!state.periods.length || document.visibilityState !== 'visible') return;
+  if (tick !== lastTick || (state.doneBy && state.doneBy.until <= Date.now())) { lastTick = tick; renderAll(); }
+}, 20e3);
 bindChart();
 loadPrefs();
 applyTheme();

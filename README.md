@@ -8,11 +8,11 @@ Enter a postcode and the app reads the next 24 hours of the regional carbon inte
 
 - Forecast data comes live from the NESO Carbon Intensity API (`api.carbonintensity.org.uk`), half-hourly, by postcode region.
 - Each appliance has a consumption profile: a fixed heating burst at the start, an optional burst at the end (such as a dishwasher's hot rinse), and a low-power middle that stretches with the run time you choose.
-- You can say how long each appliance can wait to start (4 to 48 hours). Only starts within that limit are considered. With no limit, the app looks at the next 24 hours.
+- You can set a "Done by" time. Each appliance then gets the best start that still finishes by it. With no time set, the app looks at the next 24 hours. The time clears once it passes.
 - The chart shows either today, midnight to midnight, or the next 24 hours. NESO publishes recorded carbon only for Great Britain as a whole, so past bars are its regional estimate and the blue line is the recorded GB average.
 - The app scores every possible start time by the energy-weighted carbon intensity the appliance would actually see, and picks the lowest.
 
-The app has three tabs: **Grid** (the carbon chart, with the generation mix for any half-hour you drag to), **Plan** (a list of your appliances with a start time for each; tap one to set its run time and how long it can wait) and **Settings** (postcode, Octopus tariff and version, appearance, and which appliances you have). Settings are saved in your browser only.
+The app has three tabs: **Grid** (the carbon chart, with the generation mix for any half-hour you drag to), **Plan** (a list of your appliances with a start time for each; tap one to set its run time) and **Settings** (postcode, Octopus tariff and version, appearance, and which appliances you have). Settings are saved in your browser only.
 
 If you're on Octopus Agile or Tracker, each recommendation can be set to Greenest, Balanced or Cheapest.
 
