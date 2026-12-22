@@ -8,6 +8,8 @@ Enter a postcode and the app reads the next 24 hours of the regional carbon inte
 
 - Forecast data comes live from the NESO Carbon Intensity API (`api.carbonintensity.org.uk`), half-hourly, by postcode region.
 - Each appliance has a consumption profile: a fixed heating burst at the start, an optional burst at the end (such as a dishwasher's hot rinse), and a low-power middle that stretches with the run time you choose.
+- Each appliance's timer can be a clock time or a whole number of hours until it starts or finishes. For hours, the app checks every delay the machine allows from the current minute and picks the best.
+- Savings are compared with starting now. A second line says whether the start is both cheapest and greenest or, if not, what the choice costs in money or carbon.
 - You can set a "Done by" time. Each appliance then gets the best start that still finishes by it. With no time set, the app looks at the next 24 hours. The time clears once it passes.
 - The chart shows either today, midnight to midnight, or the next 24 hours. NESO publishes recorded carbon only for Great Britain as a whole, so past bars are its regional estimate and the blue line is the recorded GB average.
 - The app scores every possible start time by the energy-weighted carbon intensity the appliance would actually see, and picks the lowest.

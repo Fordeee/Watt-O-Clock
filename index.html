@@ -204,6 +204,17 @@
   .stepper button:disabled{opacity:.35;cursor:default}
   .stepper output{font-family:var(--mono);font-size:.9rem;font-weight:600;min-width:56px;text-align:center}
   .psum{font-size:.92rem}
+  .phead .px{grid-column:1 / -1;font-size:.85rem;color:var(--ink)}
+  .phead .px.agree{color:var(--ink-muted)}
+  .phead .px.agree::before{content:"\2713\00a0"}
+  .prunrow select{font-size:.88rem;padding:8px 10px;background:var(--paper);min-width:0}
+  .cmp{width:100%;border-collapse:collapse;font-size:.88rem;font-variant-numeric:tabular-nums}
+  .cmp th,.cmp td{padding:7px 8px;text-align:right;border-bottom:1px solid var(--hairline-soft);font-weight:400}
+  .cmp thead th{font-size:.78rem;color:var(--ink-muted)}
+  .cmp th:first-child{text-align:left}
+  .cmp td{font-family:var(--mono)}
+  .cmp tr.on{background:var(--paper)}
+  .cmp tr.on th,.cmp tr.on td{font-weight:600}
   .pnote{font-size:.82rem;color:var(--ink-muted)}
   .pnote:empty{display:none}
 
@@ -626,6 +637,23 @@ function parseTariffCode(raw) {
   return null;
 }
 
+// Energy-weighted carbon and price for a run starting anywhere, not just on a
+// half-hour mark. x is the start in half-hours from the first value, so 2.4
+// means 40% of the way through the third. Null if the run doesn't fit.
+function scoreAt(carbon, prices, weights, x) {
+  var i = Math.floor(x + 1e-9), f = Math.max(0, x - i), k = weights.length, last = carbon.length - 1;
+  if (i < 0 || i + k > carbon.length) return null;
+  var sumW = 0, c = 0, p = 0, priced = !!prices, j;
+  for (j = 0; j < k; j++) sumW += weights[j];
+  for (j = 0; j < k; j++) {
+    var w = weights[j] / sumW, a = i + j, b = f > 0 ? Math.min(a + 1, last) : a;
+    c += w * ((1 - f) * carbon[a] + f * carbon[b]);
+    if (priced && (prices[a] === null || prices[b] === null)) priced = false;
+    if (priced) p += w * ((1 - f) * prices[a] + f * prices[b]);
+  }
+  return { c: c, p: priced ? p : null };
+}
+
 /* ---- end pure logic ---- */
 
 /* ---- App ---- */
@@ -684,6 +712,10 @@ const FUEL_LABEL = { wind:'Wind', solar:'Solar', hydro:'Hydro', nuclear:'Nuclear
   imports:'Imports', other:'Other', gas:'Gas', coal:'Coal' };
 
 const DAY_SLOTS = 48;
+// How an appliance's own timer works: you set a clock time, or a whole number
+// of hours until it starts or finishes.
+const TIMER_MODES = [['clock', 'A clock time'], ['start', 'Hours until it starts'], ['finish', 'Hours until it finishes']];
+const TIMER_DEFAULT = { dish: { mode:'start', max:12 } };
 const LEANS = [0, 0.5, 1];
 
 const state = {
@@ -691,7 +723,7 @@ const state = {
   tariff:'none', lean:0.5, priceSets:{}, priceErr:{}, loadingPrices:false,
   codes:{ agile:'auto', tracker:'auto' }, codeRegion:{ agile:null, tracker:null },
   savedPostcode:null, tab:'grid', animate:false, updated:null, cursor:null, theme:'system',
-  regionId:null, source:'postcode', savedAt:null, view:'today', history:{}, runId:0, doneBy:null, hidden:{}, open:null
+  regionId:null, source:'postcode', savedAt:null, view:'today', history:{}, runId:0, doneBy:null, hidden:{}, open:null, timers:{}
 };
 
 // Tracker versions still in use; each has its own pricing formula.
@@ -723,6 +755,10 @@ function loadPrefs(){
     if (p.postcode && normalisePostcode(p.postcode)) state.savedPostcode = normalisePostcode(p.postcode);
     if (p.hidden && typeof p.hidden === 'object') APPLIANCES.forEach(a => { if (p.hidden[a.id] === true) state.hidden[a.id] = true; });
     if (p.theme === 'light' || p.theme === 'dark') state.theme = p.theme;
+    if (p.timers && typeof p.timers === 'object') APPLIANCES.forEach(a => {
+      const t = p.timers[a.id];
+      if (t && TIMER_MODES.some(m => m[0] === t.mode) && Number.isInteger(t.max) && t.max >= 1 && t.max <= 24) state.timers[a.id] = { mode: t.mode, max: t.max };
+    });
     if (p.doneBy && /^\d\d:\d\d$/.test(p.doneBy.time) && p.doneBy.until > Date.now() && p.doneBy.until <= Date.now() + 25 * 3600e3) {
       state.doneBy = { time: p.doneBy.time, until: p.doneBy.until };
     }
@@ -750,7 +786,7 @@ function savePrefs(){
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({
       tariff: state.tariff, lean: state.lean, postcode: state.savedPostcode, hidden: state.hidden, theme: state.theme,
-      regionId: state.regionId, view: state.view, doneBy: state.doneBy,
+      regionId: state.regionId, view: state.view, doneBy: state.doneBy, timers: state.timers,
       codes: state.codes, codeRegion: state.codeRegion, custom: state.custom
     }));
   } catch (e) {}
@@ -758,7 +794,7 @@ function savePrefs(){
 }
 function forgetPrefs(){
   try { localStorage.removeItem(PREFS_KEY); } catch (e) {}
-  state.savedPostcode = null; state.tariff = 'none'; state.lean = 0.5; state.custom = {}; state.doneBy = null; state.hidden = {}; state.open = null;
+  state.savedPostcode = null; state.tariff = 'none'; state.lean = 0.5; state.custom = {}; state.doneBy = null; state.timers = {}; state.hidden = {}; state.open = null;
   state.theme = 'system'; applyTheme();
   state.codes = { agile:'auto', tracker:'auto' }; state.codeRegion = { agile:null, tracker:null };
   state.priceSets = {}; state.priceErr = {};
@@ -1122,40 +1158,81 @@ function setDoneBy(time){
   savePrefs();
   renderAll();
 }
+function timerFor(a){ return state.timers[a.id] || TIMER_DEFAULT[a.id] || { mode:'clock', max:12 }; }
+function setTimer(a, change){
+  state.timers[a.id] = Object.assign({}, timerFor(a), change);
+  savePrefs();
+  renderPlan();
+}
 function planFor(a){
-  const P = state.periods, vals = P.map(p => p.g);
+  const P = state.periods, vals = P.map(p => p.g), H = 1800e3;
   const n = appSlots(a, P.length);
   const prof = buildProfile(a, n);
   const kwh = appKwh(a, prof);
   const prices = activePrices();
-  const by = doneBy(), i0 = state.nowIdx;
-  const all = scoreStarts(vals, prices, prof);
-  // Started now, a run ends n half-hours from this moment, not from the last half-hour mark.
-  const endOf = i => i === i0 ? Date.now() + n * 1800e3 : P[i + n - 1].to.getTime();
-  const ahead = all.filter(s => s.i >= i0);
-  let scores = ahead.filter(s => by ? endOf(s.i) <= by.until : s.i + n <= i0 + DAY_SLOTS);
-  const late = !!by && !scores.length;
-  if (!scores.length) scores = ahead.length ? ahead.slice(0, 1) : all;
+  const by = doneBy(), timer = timerFor(a), now = Date.now();
+  const t0 = P[0].from.getTime();
+
+  // Every start this appliance can actually be set to.
+  const starts = [{ at: Math.max(now, t0), delay: 0 }];
+  if (timer.mode === 'clock') {
+    P.forEach((p, i) => { if (i > state.nowIdx) starts.push({ at: p.from.getTime() }); });
+  } else {
+    for (let h = 1; h <= timer.max; h++) {
+      const at = now + h * 3600e3 - (timer.mode === 'finish' ? n * H : 0);
+      if (at > now) starts.push({ at, delay: h });
+    }
+  }
+  const ahead = [];
+  starts.forEach((s, i) => {
+    const sc = scoreAt(vals, prices, prof, (s.at - t0) / H);
+    if (sc) ahead.push(Object.assign(s, sc, { end: s.at + n * H, now: i === 0 }));
+  });
+  if (!ahead.length) {
+    ahead.push({ at: now, delay: 0, now: true, end: now + n * H, c: vals[state.nowIdx], p: prices ? prices[state.nowIdx] : null });
+  }
+  const limit = by ? by.until : P[state.nowIdx].from.getTime() + 24 * 3600e3;
+  let scores = ahead.filter(s => s.end <= limit || (!by && s.now));
+  const late = !scores.length;
+  if (late) scores = ahead.slice(0, 1);
+
   const green = minBy(scores, 'c');
   const cheap = prices ? minBy(scores, 'p') : null;
   const options = cheap ? LEANS.map(l => balancePick(scores, l)) : null;
   const pick = options ? options[LEANS.indexOf(state.lean)] : green;
-  const nowS = scores.find(s => s.i === state.nowIdx) || null;
+  const nowS = scores.find(s => s.now) || null;
 
   // Is waiting worth it? If the gain is tiny, the answer is simply "now".
   let gain = '', start = pick;
-  if (nowS && pick.i !== nowS.i) {
+  if (late) gain = 'Can\u2019t finish by ' + by.time;
+  else if (nowS && pick !== nowS) {
     const dG = kwh * (nowS.c - pick.c);
     const dP = nowS.p !== null && pick.p !== null ? kwh * (nowS.p - pick.p) : 0;
     const bigG = Math.abs(dG) >= 10 && (Math.abs(dG) >= 50 || Math.abs(dG) >= 0.05 * kwh * nowS.c), bigP = Math.abs(dP) >= 1.5;
     const good = [], bad = [];
     if (bigG) (dG > 0 ? good : bad).push(dG > 0 ? fmtG(dG) + ' CO\u2082' : 'adds ' + fmtG(-dG) + ' CO\u2082');
     if (bigP) (dP > 0 ? good : bad).push(dP > 0 ? fmtMoney(dP) : 'costs ' + fmtMoney(-dP) + ' more');
-    if (good.length) gain = 'saves ' + good.join(', ') + (bad.length ? ', ' + bad.join(', ') : '');
-    else { gain = 'little to gain by waiting'; start = nowS; }
-  } else if (nowS) gain = 'best time is now';
-  if (late) gain = 'can\u2019t finish by ' + by.time;
-  return { a, n, kwh, scores, pick, start, gain, late, end: new Date(endOf(start.i)) };
+    if (good.length) gain = 'Saves ' + good.join(' and ') + (bad.length ? ' but ' + bad.join(' and ') : '') + ' vs starting now';
+    else { gain = 'Little to gain by waiting'; start = nowS; }
+  } else if (nowS) gain = 'Best time is now';
+  return { a, n, kwh, timer, scores, options, pick, start, gain, late, trade: late ? null : tradeOff(kwh, scores, start, green, cheap) };
+}
+
+// How a start can be named: "now", "01:00" or "9 h delay".
+function startName(s){ return s.now ? 'now' : s.delay ? s.delay + ' h delay' : fmtTime(new Date(s.at)); }
+// What choosing green costs, and what choosing cheap emits.
+function tradeOff(kwh, scores, start, green, cheap){
+  if (!cheap) return null;
+  if (start.p === null) return { text: 'Can\u2019t compare cost until this price is published' };
+  const extraP = kwh * (start.p - cheap.p), extraG = kwh * (start.c - green.c);
+  const dearer = extraP >= 1, dirtier = extraG >= 10;
+  if (!dearer && !dirtier) {
+    return { agree: true, text: scores.some(s => s.p === null) ? 'Greenest, and cheapest of the prices published so far' : 'Cheapest and greenest' };
+  }
+  const p = fmtMoney(extraP), g = fmtG(extraG) + ' CO\u2082', c = 'the cheapest (' + startName(cheap) + ')', gr = 'the greenest (' + startName(green) + ')';
+  if (dearer && dirtier) return { text: 'Costs ' + p + ' more than ' + c + ' and adds ' + g + ' over ' + gr };
+  if (dearer) return { text: (state.lean === 0 ? 'Going green costs ' : 'Costs ') + p + ' more than ' + c };
+  return { text: (state.lean === 1 && scores.every(s => s.p !== null) ? 'Saving money adds ' : 'Adds ') + g + ' over ' + gr };
 }
 
 /* --- rendering --- */
@@ -1250,15 +1327,17 @@ function el(tag, cls, html){
   return e;
 }
 function planRow(plan){
-  const P = state.periods, { a, n, kwh, pick, start, gain, late, end } = plan;
-  const open = state.open === a.id, isNow = start.i === state.nowIdx, st = P[start.i].from;
+  const P = state.periods, { a, n, kwh, timer, options, pick, start, gain, late, trade } = plan;
+  const open = state.open === a.id, st = new Date(start.at), end = new Date(start.end), delay = timer.mode !== 'clock';
   const row = el('div', 'prow');
-  const endDay = dayWord(end) === dayWord(isNow ? new Date() : st) ? '' : ' ' + dayWord(end);
+  const endDay = delay || dayWord(end) === dayWord(st) ? '' : ' ' + dayWord(end);
+  const when = (delay && !start.now ? 'starts ' + fmtTime(st) + ', ' : '') + 'done ' + fmtTime(end) + endDay;
   const head = el('button', 'phead',
-    '<span class="pn">' + a.name + '</span><span class="pt">' + (isNow ? 'Now' : fmtTime(st)) + '</span>' +
-    '<span class="ps">' + fmtHours(n) + ' \u00b7 done ' + fmtTime(end) + endDay + '</span>' +
-    '<span class="pd">' + (isNow ? '' : dayWord(st)) + '</span>' +
-    '<span class="pg' + (late ? ' late' : isNow ? ' flat' : '') + '">' + gain.charAt(0).toUpperCase() + gain.slice(1) + '</span>');
+    '<span class="pn">' + a.name + '</span><span class="pt">' + (start.now ? 'Now' : delay ? start.delay + ' h' : fmtTime(st)) + '</span>' +
+    '<span class="ps">' + fmtHours(n) + ' run \u00b7 ' + when + '</span>' +
+    '<span class="pd">' + (start.now ? '' : delay ? (timer.mode === 'finish' ? 'to finish' : 'delay') : dayWord(st)) + '</span>' +
+    '<span class="pg' + (late ? ' late' : start.now ? ' flat' : '') + '">' + gain + '</span>' +
+    (trade ? '<span class="px' + (trade.agree ? ' agree' : '') + '">' + trade.text + '</span>' : ''));
   head.type = 'button'; head.id = 'head-' + a.id;
   head.setAttribute('aria-expanded', String(open));
   head.addEventListener('click', () => { state.open = open ? null : a.id; renderPlan(); });
@@ -1266,6 +1345,19 @@ function planRow(plan){
   if (!open) return row;
 
   const body = el('div', 'pbody');
+
+  // Greenest, balanced and cheapest side by side
+  if (options && !late) {
+    const t = el('table', 'cmp', '<thead><tr><th></th><th>Start</th><th>CO\u2082</th><th>Cost</th></tr></thead><tbody>' +
+      options.map((o, k) => '<tr' + (LEANS[k] === state.lean ? ' class="on"' : '') + '><th scope="row">' + ['Greenest', 'Balanced', 'Cheapest'][k] + '</th><td>' +
+        (o.now ? 'Now' : o.delay ? o.delay + ' h' : fmtTime(new Date(o.at))) + '</td><td>' + fmtG(kwh * o.c) + '</td><td>' +
+        (o.p !== null ? fmtMoney(kwh * o.p) : 'not out yet') + '</td></tr>').join('') + '</tbody>');
+    body.appendChild(t);
+  } else {
+    body.appendChild(el('p', 'psum', 'This run: about ' + fmtG(kwh * start.c) + ' CO\u2082' + (start.p !== null ? ' and ' + fmtMoney(kwh * start.p) : '') + '.'));
+  }
+  if (start !== pick) body.appendChild(el('p', 'pnote', 'Waiting (' + startName(pick) + ') would make very little difference, so you may as well start now.'));
+
   const run = el('div', 'prunrow', '<span class="k">Run time</span>');
   const step = el('div', 'stepper'); step.setAttribute('role', 'group'); step.setAttribute('aria-label', 'Run time');
   const mk = (sym, d, label, off) => {
@@ -1275,10 +1367,16 @@ function planRow(plan){
   step.append(mk('\u2212', -1, 'Shorter run', n <= a.minSlots), el('output', '', fmtHours(n)),
               mk('+', 1, 'Longer run', n >= Math.min(a.maxSlots, P.length)));
   run.appendChild(step);
-  let sum = 'This run: about ' + fmtG(kwh * start.c) + ' CO\u2082' +
-    (start.p !== null ? ' and ' + fmtMoney(kwh * start.p) : activeSet() ? ' (no price yet)' : '') + '.';
-  if (start.i !== pick.i) sum += ' Waiting until ' + fmtTime(P[pick.i].from) + ' ' + dayWord(P[pick.i].from) + ' would make very little difference.';
-  body.append(run, el('p', 'psum', sum));
+  body.appendChild(run);
+
+  const pickList = (id, label, items, value, fn) => {
+    const r = el('div', 'prunrow', '<label class="k" for="' + id + '">' + label + '</label>');
+    const s = el('select', '', items.map(([v, t]) => '<option value="' + v + '"' + (String(v) === String(value) ? ' selected' : '') + '>' + t + '</option>').join(''));
+    s.id = id; s.addEventListener('change', () => fn(s.value));
+    r.appendChild(s); body.appendChild(r);
+  };
+  pickList('mode-' + a.id, 'Timer', TIMER_MODES, timer.mode, v => setTimer(a, { mode: v }));
+  if (delay) pickList('max-' + a.id, 'Longest delay', Array.from({ length: 24 }, (_, i) => [i + 1, (i + 1) + ' h']), timer.max, v => setTimer(a, { max: +v }));
   row.appendChild(body);
   return row;
 }
@@ -1675,12 +1773,15 @@ document.querySelectorAll('#leanSeg button').forEach(b => b.addEventListener('cl
   state.lean = +b.dataset.lean; savePrefs(); renderAll();
 }));
 // Keep "now" and an expiring deadline right while the app stays open.
-let lastTick = Math.floor(Date.now() / 1800e3);
+let lastTick = Math.floor(Date.now() / 1800e3), lastMin = Math.floor(Date.now() / 60e3);
 setInterval(() => {
   const tick = Math.floor(Date.now() / 1800e3);
   if (!state.periods.length || document.visibilityState !== 'visible') return;
-  if (tick !== lastTick || (state.doneBy && state.doneBy.until <= Date.now())) { lastTick = tick; renderAll(); }
-}, 20e3);
+  if (tick !== lastTick || (state.doneBy && state.doneBy.until <= Date.now())) { lastTick = tick; renderAll(); return; }
+  // A delay counts from the moment you press the button, so refresh it each minute.
+  const min = Math.floor(Date.now() / 60e3), busy = document.activeElement && document.activeElement.tagName === 'SELECT';
+  if (min !== lastMin && state.tab === 'plan' && !busy) { lastMin = min; renderPlan(); }
+}, 5e3);
 bindChart();
 loadPrefs();
 applyTheme();
