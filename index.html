@@ -160,6 +160,8 @@
   svg text{font-family:var(--mono)}
   .bar.low{fill:var(--low)} .bar.mid{fill:var(--mid)} .bar.high{fill:var(--high)}
   .bar.past{opacity:.42}
+  .bar.late{fill:var(--ink-muted);opacity:.28}
+  .legend i.late{background:var(--ink-muted);opacity:.4}
   @media (prefers-reduced-motion: no-preference){
     .grow .bar{transform-box:fill-box;transform-origin:center bottom;animation:grow .5s ease-out backwards;animation-delay:calc(var(--d) * 8ms)}
     @keyframes grow{from{transform:scaleY(0)}to{transform:scaleY(1)}}
@@ -203,6 +205,12 @@
   .stepper button{width:34px;height:34px;border:none;background:var(--paper);cursor:pointer;font-size:1.1rem;line-height:1}
   .stepper button:disabled{opacity:.35;cursor:default}
   .stepper output{font-family:var(--mono);font-size:.9rem;font-weight:600;min-width:52px;text-align:center}
+  .wait{margin-top:14px;padding:12px 0;border-top:1px solid var(--hairline-soft);border-bottom:1px solid var(--hairline-soft)}
+  .waitopts{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;margin:7px 0 6px}
+  .waitopts button{font-family:var(--mono);font-size:.86rem;background:var(--paper);border:1.5px solid var(--ink);border-radius:999px;padding:8px 0;cursor:pointer}
+  .waitopts button[aria-pressed="true"]{background:var(--sel-bg);color:var(--sel-accent);border-color:var(--sel-bg)}
+  .gain{margin-top:12px;font-size:.95rem}
+  .gain b{color:var(--low)}
   .start{margin-top:12px;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
   .start .t{font-family:var(--display);font-weight:800;font-size:2.4rem;line-height:1}
   .start .d{font-size:.95rem}
@@ -323,6 +331,7 @@
           <span><i style="background:var(--mid)"></i>middle</span>
           <span><i style="background:var(--high)"></i>dirtiest third</span>
           <span><i class="band"></i>your start</span>
+          <span id="lateKey" hidden><i class="late"></i>after your limit</span>
           <span id="recKey" hidden><i class="rec"></i>recorded (GB average)</span>
           <span id="priceKey" hidden><i class="pline"></i>price</span>
         </div>
@@ -342,9 +351,15 @@
             <button type="button" id="durUp" aria-label="Longer run">+</button>
           </div>
         </div>
+        <div class="wait">
+          <span class="k" id="waitLabel">Can wait</span>
+          <div class="waitopts" id="waitOpts" role="group" aria-labelledby="waitLabel"></div>
+          <p class="small muted" id="waitNote" aria-live="polite"></p>
+        </div>
         <div class="start"><span class="k">Start</span><span class="t" id="startT"></span><span class="d" id="startD"></span></div>
         <p class="figs" id="figs"></p>
         <div class="choice" id="choice" role="radiogroup" aria-label="Priority" hidden></div>
+        <p class="gain" id="gain"></p>
         <div class="alts" id="alts"></div>
         <p class="pnote" id="planNote"></p>
       </section>
@@ -371,7 +386,7 @@
       </table>
     </div>
     <div class="card" id="mixDayCard" hidden>
-      <div class="mixhead"><span class="k">Next 24 hours</span><span class="small muted">share of generation</span></div>
+      <div class="mixhead"><span class="k" id="mixDayLabel">Next 24 hours</span><span class="small muted">share of generation</span></div>
       <div id="mixDay" style="margin-top:8px"></div>
       <p class="small muted" style="margin-top:8px">Green and blue shades are low-carbon sources. The darker the top of a column, the more gas is running. Your appliance&rsquo;s start window is outlined.</p>
     </div>
@@ -716,6 +731,10 @@ const FUEL_COLOURS = {
 const FUEL_LABEL = { wind:'Wind', solar:'Solar', hydro:'Hydro', nuclear:'Nuclear', biomass:'Biomass',
   imports:'Imports', other:'Other', gas:'Gas', coal:'Coal' };
 
+// How long someone can wait to start, in hours. The deadline is stored as a
+// clock time, so it doesn't slide forward each time the app is opened.
+const WAITS = [4, 8, 12, 24, 48];
+const DAY_SLOTS = 48;
 const LEANS = [0, 0.5, 1];
 const LEAN_LABEL = ['Greenest', 'Balanced', 'Cheapest'];
 
@@ -724,7 +743,7 @@ const state = {
   tariff:'none', lean:0.5, priceSets:{}, priceErr:{}, loadingPrices:false,
   codes:{ agile:'auto', tracker:'auto' }, codeRegion:{ agile:null, tracker:null },
   savedPostcode:null, tab:'plan', animate:false, updated:null, cursor:null, theme:'system',
-  regionId:null, source:'postcode', savedAt:null, view:'today', history:{}, runId:0
+  regionId:null, source:'postcode', savedAt:null, view:'today', history:{}, runId:0, waits:{}
 };
 
 // Tracker versions still in use; each has its own pricing formula.
@@ -756,6 +775,10 @@ function loadPrefs(){
     if (p.postcode && normalisePostcode(p.postcode)) state.savedPostcode = normalisePostcode(p.postcode);
     if (APPLIANCES.some(a => a.id === p.sel)) state.sel = p.sel;
     if (p.theme === 'light' || p.theme === 'dark') state.theme = p.theme;
+    if (p.waits && typeof p.waits === 'object') APPLIANCES.forEach(a => {
+      const w = p.waits[a.id];
+      if (w && WAITS.includes(w.h) && w.until > Date.now() && w.until <= Date.now() + 48 * 3600e3) state.waits[a.id] = { h: w.h, until: w.until };
+    });
     if (p.view === 'today' || p.view === 'next') state.view = p.view;
     if (Number.isInteger(p.regionId) && p.regionId >= 1 && p.regionId <= 17) state.regionId = p.regionId;
     ['agile', 'tracker'].forEach(k => {
@@ -780,7 +803,7 @@ function savePrefs(){
   try {
     localStorage.setItem(PREFS_KEY, JSON.stringify({
       tariff: state.tariff, lean: state.lean, postcode: state.savedPostcode, sel: state.sel, theme: state.theme,
-      regionId: state.regionId, view: state.view,
+      regionId: state.regionId, view: state.view, waits: state.waits,
       codes: state.codes, codeRegion: state.codeRegion, custom: state.custom
     }));
   } catch (e) {}
@@ -788,7 +811,7 @@ function savePrefs(){
 }
 function forgetPrefs(){
   try { localStorage.removeItem(PREFS_KEY); } catch (e) {}
-  state.savedPostcode = null; state.tariff = 'none'; state.lean = 0.5; state.custom = {}; state.sel = 'dish';
+  state.savedPostcode = null; state.tariff = 'none'; state.lean = 0.5; state.custom = {}; state.sel = 'dish'; state.waits = {};
   state.theme = 'system'; applyTheme();
   state.codes = { agile:'auto', tracker:'auto' }; state.codeRegion = { agile:null, tracker:null };
   state.priceSets = {}; state.priceErr = {};
@@ -930,19 +953,25 @@ async function fetchForecast(outward, knownRegionId){
     } catch (e) { netFails++; return null; }
   };
 
-  let p = regionalPayload(await get(`${API}/regional/intensity/${from}/fw24h/postcode/${outward}`));
+  // The 48-hour forecast if there is one, otherwise the 24-hour one.
+  const longest = async (path, parse) =>
+    parse(await get(`${API}${path.replace('*', 'fw48h')}`)) || parse(await get(`${API}${path.replace('*', 'fw24h')}`));
+
+  let p = await longest(`/regional/intensity/${from}/*/postcode/${outward}`, regionalPayload);
   if (p) return { payload: p, source: 'postcode' };
 
   const rid = knownRegionId || REGION_ID_BY_LETTER[state.codeRegion[state.tariff]] || null;
   if (rid) {
-    p = regionalPayload(await get(`${API}/regional/intensity/${from}/fw24h/regionid/${rid}`));
+    p = await longest(`/regional/intensity/${from}/*/regionid/${rid}`, regionalPayload);
     if (p) return { payload: p, source: 'region' };
   }
 
-  const nat = await get(`${API}/intensity/${from}/fw24h`);
-  const rows = nat && Array.isArray(nat.data)
-    ? nat.data.filter(x => x && x.intensity && typeof x.intensity.forecast === 'number') : [];
-  if (rows.length >= 4) {
+  const rows = await longest(`/intensity/${from}/*`, j => {
+    const r = j && Array.isArray(j.data)
+      ? j.data.filter(x => x && x.intensity && typeof x.intensity.forecast === 'number') : [];
+    return r.length >= 4 ? r : null;
+  });
+  if (rows) {
     return { source: 'national', payload: { regionid: rid, shortname: 'Great Britain', dnoregion: '',
       data: rows.map(x => ({ from: x.from, to: x.to, intensity: x.intensity, generationmix: [] })) } };
   }
@@ -994,11 +1023,11 @@ async function loadHistory(outward){
 }
 
 // The half-hours the chart draws. `plan` is the slot's place in the forecast, or -1.
-function viewSlots(){
+function viewSlots(plan){
   const P = state.periods, now = Date.now();
   let slots;
   if (state.view === 'next') {
-    slots = P.map((p, i) => ({ from:p.from, to:p.to, g:p.g, mix:p.mix, plan:i, past:false, actual:null, gbForecast:null }));
+    slots = P.slice(0, horizon(plan)).map((p, i) => ({ from:p.from, to:p.to, g:p.g, mix:p.mix, plan:i, past:false, actual:null, gbForecast:null }));
   } else {
     const a = dayStart(new Date()), b = new Date(a.getFullYear(), a.getMonth(), a.getDate() + 1);
     const at = {};
@@ -1084,7 +1113,7 @@ async function run(raw){
                      dno: payload.dnoregion || '', letter: REGION_LETTER[rid] || null };
     state.periods = payload.data.map(p => ({
       from: new Date(p.from), to: new Date(p.to), g: p.intensity.forecast, mix: p.generationmix || []
-    })).filter(p => p.to > new Date()).slice(0, 48);
+    })).filter(p => p.to > new Date()).slice(0, 2 * DAY_SLOTS);
     state.source = source; state.savedAt = null;
     if (!state.region.letter && state.tariff !== 'none' && !state.codeRegion[state.tariff]) {
       state.region.letter = await lookupPriceLetter(outward);
@@ -1131,13 +1160,33 @@ function appSlots(a, maxAvail){
 function autoKwh(a, prof){ return a.scale * prof.reduce((x, y) => x + y, 0); }
 function appKwh(a, prof){ const c = state.custom[a.id]; return (c && c.kwh) ? c.kwh : autoKwh(a, prof); }
 
+function waitFor(a){
+  const w = state.waits[a.id];
+  return w && w.until > Date.now() ? w : null;
+}
+function setWait(id, h){
+  if (h === null) delete state.waits[id]; else state.waits[id] = { h, until: Date.now() + h * 3600e3 };
+  state.cursor = null;
+  savePrefs();
+  renderAll();
+}
+// Half-hours to show: a day, or everything when the plan reaches past that.
+function horizon(plan){
+  const day = Math.min(state.periods.length, state.nowIdx + DAY_SLOTS);
+  return plan.wait && plan.latest + plan.n > day ? state.periods.length : day;
+}
 function planFor(a){
   const P = state.periods, vals = P.map(p => p.g);
   const n = appSlots(a, P.length);
   const prof = buildProfile(a, n);
   const kwh = appKwh(a, prof);
   const prices = activePrices();
-  const scores = scoreStarts(vals, prices, prof);
+  const wait = waitFor(a), i0 = state.nowIdx;
+  const all = scoreStarts(vals, prices, prof);
+  let scores = all.filter(s => s.i >= i0 &&
+    (wait ? P[s.i].from.getTime() <= wait.until : s.i + n <= i0 + DAY_SLOTS));
+  if (!scores.length) scores = all;
+  const latest = scores[scores.length - 1].i;
   const sumW = prof.reduce((x, y) => x + y, 0);
   const wn = prof.map(x => x / sumW);
   const green = minBy(scores, 'c');
@@ -1146,7 +1195,7 @@ function planFor(a){
   const options = cheap ? LEANS.map(l => balancePick(scores, l)) : null;
   const pick = options ? options[LEANS.indexOf(state.lean)] : green;
   const nowS = scores.find(s => s.i === state.nowIdx) || null;
-  return { a, n, wn, kwh, scores, green, worst, cheap, options, pick, nowS };
+  return { a, n, wn, kwh, scores, green, worst, cheap, options, pick, nowS, wait, latest };
 }
 
 /* --- rendering --- */
@@ -1163,10 +1212,10 @@ function renderAll(){
   if (!has) { renderGridEmpty(); return; }
 
   const P = state.periods;
-  state.terc = terciles(P.map(p => p.g));
   const now = new Date();
   const ni = P.findIndex(p => p.from <= now && now < p.to);
   state.nowIdx = ni < 0 ? 0 : ni;
+  state.terc = terciles(P.slice(state.nowIdx, state.nowIdx + DAY_SLOTS).map(p => p.g));
 
   $('placeBtn').textContent = state.postcode + ' · ' + state.region.name;
   $('placeBtn').setAttribute('aria-label', 'Change postcode, now ' + state.postcode);
@@ -1188,7 +1237,7 @@ function renderNow(plan){
   if (cls === 'low') {
     msg = 'A good time to use power now.';
   } else {
-    const j = P.findIndex((q, k) => k > i && classify(q.g, state.terc) === 'low');
+    const j = P.findIndex((q, k) => k > i && k < i + DAY_SLOTS && classify(q.g, state.terc) === 'low');
     msg = j >= 0 ? 'Cleaner from <b>' + fmtTime(P[j].from) + ' ' + dayWord(P[j].from) + '</b>.'
                  : 'No cleaner spell in the next 24 hours.';
   }
@@ -1220,7 +1269,7 @@ function renderChips(){
 }
 
 function renderCard(plan){
-  const P = state.periods, { a, n, kwh, pick, green, worst, cheap, options, nowS } = plan;
+  const P = state.periods, { a, n, kwh, scores, pick, green, worst, cheap, options, nowS, wait, latest } = plan;
   $('aName').textContent = a.name;
   $('aNote').textContent = a.note + ' ≈' + fmtKwh(kwh) + ' kWh a run.';
   $('dur').textContent = fmtHours(n);
@@ -1228,8 +1277,33 @@ function renderCard(plan){
   $('durUp').disabled = n >= Math.min(a.maxSlots, P.length);
 
   const st = P[pick.i].from, en = P[pick.i + n - 1].to;
-  $('startT').textContent = fmtTime(st);
-  $('startD').textContent = dayWord(st) + ' · ends ' + fmtTime(en) + (dayWord(en) !== dayWord(st) ? ' ' + dayWord(en) : '');
+  const isNow = !!nowS && pick.i === nowS.i;
+  const runEnd = isNow ? new Date(Date.now() + n * 1800e3) : en;
+  $('startT').textContent = isNow ? 'Now' : fmtTime(st);
+  $('startD').textContent = (isNow ? '' : dayWord(st) + ' \u00b7 ') + 'ends ' + fmtTime(runEnd) +
+    (isNow || dayWord(runEnd) !== dayWord(st) ? ' ' + dayWord(runEnd) : '');
+
+  // how long it can wait
+  const wo = $('waitOpts');
+  if (!wo.children.length) WAITS.forEach(h => {
+    const b = document.createElement('button');
+    b.type = 'button'; b.dataset.h = h; b.textContent = h + 'h';
+    b.setAttribute('aria-label', 'Can wait ' + h + ' hours');
+    b.addEventListener('click', () => {
+      const cur = waitFor({ id: state.sel });
+      setWait(state.sel, cur && cur.h === h ? null : h);
+    });
+    wo.appendChild(b);
+  });
+  [...wo.children].forEach(b => b.setAttribute('aria-pressed', String(!!wait && +b.dataset.h === wait.h)));
+  if (wait) {
+    const ls = P[latest].from, le = P[latest + n - 1].to;
+    $('waitNote').textContent = 'Latest start ' + (latest === state.nowIdx ? 'now' : fmtTime(ls) + ' ' + dayWord(ls)) +
+      ', done by ' + fmtTime(le) + ' ' + dayWord(le) +
+      (ls.getTime() + 1800e3 <= wait.until ? ' (as far as the forecast reaches)' : '') + '. Tap ' + wait.h + 'h again to clear.';
+  } else {
+    $('waitNote').textContent = 'No limit set, so this looks at the next 24 hours.';
+  }
   const save = savingPct(pick.c, worst.c);
   $('figs').innerHTML = '≈' + fmtG(kwh * pick.c) + ' CO₂' +
     (pick.p !== null && pick.p !== undefined ? ' · ' + fmtMoney(kwh * pick.p) : '') +
@@ -1247,21 +1321,37 @@ function renderCard(plan){
       b.setAttribute('aria-checked', String(on));
       const t = P[o.i].from;
       b.innerHTML = '<div class="ol">' + LEAN_LABEL[k] + '</div><div class="ot">' + fmtTime(t) + '</div>' +
-        '<div class="od">' + dayWord(t) + '</div><div class="of">' + fmtG(kwh * o.c) + ' · ' + fmtMoney(kwh * o.p) + '</div>';
+        '<div class="od">' + dayWord(t) + '</div><div class="of">' + fmtG(kwh * o.c) + ' · ' + (o.p !== null ? fmtMoney(kwh * o.p) : 'no price yet') + '</div>';
       b.addEventListener('click', () => { state.lean = LEANS[k]; state.cursor = null; savePrefs(); renderAll(); });
       ch.appendChild(b);
     });
   } else { ch.hidden = true; ch.innerHTML = ''; }
 
-  // comparisons
-  const rows = [];
-  if (nowS && nowS.i !== pick.i) {
-    const moreG = kwh * (nowS.c - pick.c);
-    rows.push('<p><span class="k">Now</span><span>' + fmtG(kwh * nowS.c) + (nowS.p !== null ? ' · ' + fmtMoney(kwh * nowS.p) : '') +
-      (moreG >= 5 ? ' <span class="muted">(' + fmtG(moreG) + ' more CO₂)</span>' : '') + '</span></p>');
+  // is it worth waiting?
+  let gain = '';
+  if (nowS && !isNow) {
+    const dG = kwh * (nowS.c - pick.c);
+    const dP = nowS.p !== null && pick.p !== null ? kwh * (nowS.p - pick.p) : 0;
+    const bigG = Math.abs(dG) >= Math.max(10, 0.05 * kwh * nowS.c), bigP = Math.abs(dP) >= 1.5;
+    const good = [], bad = [];
+    if (bigG) (dG > 0 ? good : bad).push(dG > 0 ? '<b>' + fmtG(dG) + ' CO\u2082</b>' : 'adds ' + fmtG(-dG) + ' CO\u2082');
+    if (bigP) (dP > 0 ? good : bad).push(dP > 0 ? '<b>' + fmtMoney(dP) + '</b>' : 'costs ' + fmtMoney(-dP) + ' more');
+    gain = good.length
+      ? 'Waiting saves ' + good.join(' and ') + (bad.length ? ', but ' + bad.join(' and ') : '') + ' compared with starting now.'
+      : 'Waiting gains very little, so you may as well start now.';
+  } else if (isNow) {
+    gain = wait ? 'Starting now is the best choice within your limit.' : 'Starting now is the best choice in the next 24 hours.';
   }
-  rows.push('<p><span class="k">Avoid</span><span class="bad">' + fmtRange(P[worst.i].from, P[worst.i + n - 1].to) +
-    ' <span class="muted">(' + fmtG(kwh * worst.c) + ')</span></span></p>');
+  $('gain').innerHTML = gain;
+
+  const rows = [];
+  if (nowS && !isNow) {
+    rows.push('<p><span class="k">Now</span><span>' + fmtG(kwh * nowS.c) + (nowS.p !== null ? ' \u00b7 ' + fmtMoney(kwh * nowS.p) : '') + '</span></p>');
+  }
+  if (worst.i !== pick.i) {
+    rows.push('<p><span class="k">Avoid</span><span class="bad">' + fmtRange(P[worst.i].from, P[worst.i + n - 1].to) +
+      ' <span class="muted">(' + fmtG(kwh * worst.c) + ')</span></span></p>');
+  }
   $('alts').innerHTML = rows.join('');
 
   // price notes
@@ -1270,13 +1360,16 @@ function renderCard(plan){
   if (state.tariff !== 'none') {
     if (state.loadingPrices && !set) note = 'Loading Octopus ' + name + ' prices…';
     else if (state.priceErr[state.tariff]) note = 'Couldn’t load ' + name + ' prices, so this is carbon only. Check the version in Settings or tap refresh.';
-    else if (set && !set.complete && set.pricedUntil) {
+    else if (set && scores.some(s => s.p === null) && set.pricedUntil) {
       note = 'Prices are published up to ' + fmtTime(set.pricedUntil) + ' ' + dayWord(set.pricedUntil) +
         ', so Balanced and Cheapest only include runs that finish by then.' +
         (state.tariff === 'agile' ? ' Tomorrow’s Agile prices usually arrive in the late afternoon.' : '');
     } else if (set && state.tariff === 'tracker' && green.i === (cheap && cheap.i)) {
       note = 'Tracker is one price per day, so greenest and cheapest only differ when a run can move to a cheaper day.';
     }
+  }
+  if (P[pick.i].from.getTime() - Date.now() > 24 * 3600e3) {
+    note = 'This start is more than a day away, so it\u2019s likely to change. Check again nearer the time.' + (note ? ' ' + note : '');
   }
   $('planNote').textContent = note;
 }
@@ -1289,11 +1382,15 @@ function chartWidth(){
 }
 let chartGeom = null;
 function drawChart(plan){
-  const S = viewSlots(), N = S.length;
+  const S = viewSlots(plan), N = S.length;
   const prices = S.some(p => p.price !== null) ? S.map(p => p.price) : null;
   const recorded = S.some(p => p.actual !== null);
   $('recKey').hidden = !recorded;
   document.querySelectorAll('#viewSeg button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.view === state.view)));
+  const span = horizon(plan) - state.nowIdx > DAY_SLOTS ? 'Next 48 hours' : 'Next 24 hours';
+  document.querySelector('#viewSeg [data-view="next"]').textContent = span;
+  const isLate = p => !!plan.wait && p.from.getTime() > plan.wait.until && !(p.plan >= plan.pick.i && p.plan < plan.pick.i + plan.n);
+  $('lateKey').hidden = !S.some(isLate);
   const W = chartWidth();
   const padL = 30, padR = prices ? 32 : 8, padT = 24, plotH = Math.round(Math.min(220, Math.max(160, W * 0.48))), axisH = 34;
   const H = padT + plotH + axisH;
@@ -1301,7 +1398,7 @@ function drawChart(plan){
   const gMax = Math.max(50, Math.ceil(Math.max.apply(null, S.map(p => Math.max(p.g || 0, p.actual || 0))) / 50) * 50);
   const y = g => padT + plotH - (g / gMax) * plotH;
   const x0 = i => padL + i * pitch;
-  let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="Carbon intensity for each half-hour, ' + (state.view === 'today' ? 'midnight to midnight today' : 'next 24 hours') + '">';
+  let s = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" role="img" aria-label="Carbon intensity for each half-hour, ' + (state.view === 'today' ? 'midnight to midnight today' : span.toLowerCase()) + '">';
 
   [0, gMax / 2, gMax].forEach(g => {
     s += '<line x1="' + padL + '" y1="' + y(g) + '" x2="' + (padL + plotW) + '" y2="' + y(g) + '" style="stroke:var(--chart-rule)"/>';
@@ -1323,7 +1420,7 @@ function drawChart(plan){
   const off = (pitch - barW) / 2;
   for (let i = 0; i < N; i++) {
     if (S[i].g === null) continue;
-    const cls = classify(S[i].g, state.terc) + (S[i].past ? ' past' : '');
+    const cls = isLate(S[i]) ? 'late' : classify(S[i].g, state.terc) + (S[i].past ? ' past' : '');
     const yy = y(S[i].g), h = Math.max(2, padT + plotH - yy);
     s += '<rect class="bar ' + cls + '" style="--d:' + i + '" x="' + (x0(i) + off).toFixed(2) + '" y="' + yy.toFixed(2) +
       '" width="' + barW.toFixed(2) + '" height="' + h.toFixed(2) + '" rx="1.5"/>';
@@ -1372,7 +1469,7 @@ function drawChart(plan){
       s += '<text x="' + (x0(i) + 3) + '" y="' + (padT + plotH + 28) + '" font-size="9.5" font-weight="600" style="fill:var(--ink)">' +
         d.toLocaleDateString('en-GB', { weekday:'short' }) + '</text>';
     }
-    if (d.getMinutes() === 0 && d.getHours() % 6 === 0) {
+    if (d.getMinutes() === 0 && d.getHours() % (N > 60 ? 12 : 6) === 0) {
       s += '<text x="' + x0(i) + '" y="' + (padT + plotH + 14) + '" text-anchor="middle" font-size="9.5" style="fill:var(--ink-muted)">' + fmtTime(d) + '</text>';
     }
   }
@@ -1418,12 +1515,12 @@ function moveCursor(i){
   c.setAttribute('x1', x); c.setAttribute('x2', x); c.setAttribute('visibility', 'visible');
 }
 function renderReadout(plan){
-  const P = state.periods, S = viewSlots(), i = state.cursor;
+  const P = state.periods, S = viewSlots(plan), i = state.cursor;
   if (i === null || !S[i]) {
     const { pick, n } = plan;
     const visible = S.some(p => p.plan >= pick.i && p.plan < pick.i + n);
     $('readout').innerHTML = '<b>Your start: ' + fmtRange(P[pick.i].from, P[pick.i + n - 1].to) + '</b>' +
-      '<span class="muted">' + (visible ? 'Drag across the chart for details.' : 'Tap Next 24 hours to see it on the chart.') + '</span>';
+      '<span class="muted">' + (visible ? 'Drag across the chart for details.' : 'Tap ' + document.querySelector('#viewSeg [data-view="next"]').textContent + ' to see it on the chart.') + '</span>';
     return;
   }
   const p = S[i];
@@ -1509,7 +1606,9 @@ function renderGrid(plan){
     '<tr class="lcrow"><td>Low-carbon</td><td>' + lcShare(nowM) + '%</td><td>' + lcShare(startM) + '%</td></tr>';
 
   // 100% stacked columns across the forecast
-  const N = P.length, W = chartWidth() + 6, padL = 4, padR = 4, padT = 4, h = 120, axisH = 18;
+  const N = horizon(plan);
+  $('mixDayLabel').textContent = N - i > DAY_SLOTS ? 'Next 48 hours' : 'Next 24 hours';
+  const W = chartWidth() + 6, padL = 4, padR = 4, padT = 4, h = 120, axisH = 18;
   const pitch = (W - padL - padR) / N;
   let s = '<svg viewBox="0 0 ' + W + ' ' + (padT + h + axisH) + '" width="' + W + '" height="' + (padT + h + axisH) + '" role="img" aria-label="Generation mix for each half-hour">';
   for (let k = 0; k < N; k++) {
@@ -1524,7 +1623,7 @@ function renderGrid(plan){
       s += '<rect x="' + (padL + k * pitch).toFixed(2) + '" y="' + yb.toFixed(2) + '" width="' + (pitch + 0.3).toFixed(2) + '" height="' + hh.toFixed(2) + '" fill="' + FUEL_COLOURS[f] + '"/>';
     });
     const d = P[k].from;
-    if (d.getMinutes() === 0 && d.getHours() % 6 === 0) {
+    if (d.getMinutes() === 0 && d.getHours() % (N > 60 ? 12 : 6) === 0) {
       s += '<text x="' + (padL + k * pitch) + '" y="' + (padT + h + 13) + '" text-anchor="middle" font-size="9.5" style="fill:var(--ink-muted)">' + fmtTime(d) + '</text>';
     }
   }
@@ -1701,6 +1800,7 @@ window.addEventListener('resize', () => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && state.postcode && state.updated &&
       Date.now() - state.updated.getTime() > 30 * 60e3) run(state.postcode);
+  else if (document.visibilityState === 'visible' && state.periods.length) renderAll();
 });
 
 document.querySelectorAll('#viewSeg button').forEach(b => b.addEventListener('click', () => {
