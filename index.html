@@ -1202,19 +1202,20 @@ function planFor(a){
   const pick = options ? options[LEANS.indexOf(state.lean)] : green;
   const nowS = scores.find(s => s.now) || null;
 
-  // Is waiting worth it? If the gain is tiny, the answer is simply "now".
-  let gain = '', start = pick;
+  // Always the best start, however small the gain; the row shows how small.
+  let gain, start = pick;
+  const dG = nowS ? kwh * (nowS.c - pick.c) : 0;
+  const dP = nowS && nowS.p !== null && pick.p !== null ? kwh * (nowS.p - pick.p) : 0;
+  if (nowS && Math.abs(dG) < 0.01 && Math.abs(dP) < 0.01) start = nowS;   // a dead heat
   if (late) gain = 'Can\u2019t finish by ' + by.time;
-  else if (nowS && pick !== nowS) {
-    const dG = kwh * (nowS.c - pick.c);
-    const dP = nowS.p !== null && pick.p !== null ? kwh * (nowS.p - pick.p) : 0;
-    const bigG = Math.abs(dG) >= 10 && (Math.abs(dG) >= 50 || Math.abs(dG) >= 0.05 * kwh * nowS.c), bigP = Math.abs(dP) >= 1.5;
+  else if (start === nowS) gain = 'Best time is now';
+  else {
     const good = [], bad = [];
-    if (bigG) (dG > 0 ? good : bad).push(dG > 0 ? fmtG(dG) + ' CO\u2082' : 'adds ' + fmtG(-dG) + ' CO\u2082');
-    if (bigP) (dP > 0 ? good : bad).push(dP > 0 ? fmtMoney(dP) : 'costs ' + fmtMoney(-dP) + ' more');
-    if (good.length) gain = 'Saves ' + good.join(' and ') + (bad.length ? ' but ' + bad.join(' and ') : '') + ' vs starting now';
-    else { gain = 'Little to gain by waiting'; start = nowS; }
-  } else if (nowS) gain = 'Best time is now';
+    if (dG >= 1) good.push(fmtG(dG) + ' CO\u2082'); else if (dG <= -1) bad.push('adds ' + fmtG(-dG) + ' CO\u2082');
+    if (dP >= 1) good.push(fmtMoney(dP)); else if (dP <= -1) bad.push('costs ' + fmtMoney(-dP) + ' more');
+    if (!good.length) good.push(dP > 0 && dG <= 0 ? 'less than 1p' : 'less than 1 g CO\u2082');
+    gain = 'Saves ' + good.join(' and ') + (bad.length ? ' but ' + bad.join(' and ') : '') + ' vs starting now';
+  }
   return { a, n, kwh, timer, scores, options, pick, start, gain, late, trade: late ? null : tradeOff(kwh, scores, start, green, cheap) };
 }
 
@@ -1225,7 +1226,7 @@ function tradeOff(kwh, scores, start, green, cheap){
   if (!cheap) return null;
   if (start.p === null) return { text: 'Can\u2019t compare cost until this price is published' };
   const extraP = kwh * (start.p - cheap.p), extraG = kwh * (start.c - green.c);
-  const dearer = extraP >= 1, dirtier = extraG >= 10;
+  const dearer = extraP >= 1, dirtier = extraG >= 1;
   if (!dearer && !dirtier) {
     return { agree: true, text: scores.some(s => s.p === null) ? 'Greenest, and cheapest of the prices published so far' : 'Cheapest and greenest' };
   }
@@ -1356,7 +1357,6 @@ function planRow(plan){
   } else {
     body.appendChild(el('p', 'psum', 'This run: about ' + fmtG(kwh * start.c) + ' CO\u2082' + (start.p !== null ? ' and ' + fmtMoney(kwh * start.p) : '') + '.'));
   }
-  if (start !== pick) body.appendChild(el('p', 'pnote', 'Waiting (' + startName(pick) + ') would make very little difference, so you may as well start now.'));
 
   const run = el('div', 'prunrow', '<span class="k">Run time</span>');
   const step = el('div', 'stepper'); step.setAttribute('role', 'group'); step.setAttribute('aria-label', 'Run time');
