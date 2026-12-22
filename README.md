@@ -12,7 +12,7 @@ Enter a postcode and the app reads the next 24 hours of the regional carbon inte
 - The chart shows either today, midnight to midnight, or the next 24 hours. NESO publishes recorded carbon only for Great Britain as a whole, so past bars are its regional estimate and the blue line is the recorded GB average.
 - The app scores every possible start time by the energy-weighted carbon intensity the appliance would actually see, and picks the lowest.
 
-The app has three tabs: **Plan** (the forecast chart, appliance picker and recommended start time), **Grid** (the generation mix now, at your start time, and across the next 24 hours) and **Settings** (postcode, Octopus tariff and version, and energy per run). Settings are saved in your browser only.
+The app has three tabs: **Grid** (the carbon chart, with the generation mix for any half-hour you drag to), **Plan** (a list of your appliances with a start time for each; tap one to set its run time and how long it can wait) and **Settings** (postcode, Octopus tariff and version, appearance, and which appliances you have). Settings are saved in your browser only.
 
 If you're on Octopus Agile or Tracker, each recommendation can be set to Greenest, Balanced or Cheapest.
 
